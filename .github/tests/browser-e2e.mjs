@@ -130,7 +130,9 @@ try{
   console.log('PASS: Certificate saved remotely, visible in authenticated history');
 
   await page.locator('#historyList [data-edit-cert]').first().click();
+  console.log('EDIT DEBUG', await page.evaluate(()=>({id:state.editingCertificateId,mode:state.editingOriginalStatus,button:document.querySelector('.actions [data-pdf]')?.innerText,status:document.querySelector('#status')?.textContent})));
   await page.locator('#student').fill('ALUNO TESTE CORRIGIDO');
+  console.log('EDIT DEBUG after field',await page.evaluate(()=>({id:state.editingCertificateId,button:document.querySelector('.actions [data-pdf]')?.innerText})));
   const [correctedDownload]=await Promise.all([
     page.waitForEvent('download',{timeout:30000}),
     page.locator('.actions [data-pdf]').click()
@@ -144,6 +146,8 @@ try{
     certQuery=await getDocs(collection(ctx.firestore(),'certificates'));
   });
   const rows=certQuery.docs.map(d=>d.data());
+  console.log('EDIT DEBUG records',rows.map(x=>({student:x.student,status:x.status,belt:x.beltKey,authCode:x.authCode})));
+  console.log('EDIT DEBUG final status',await page.locator('#status').innerText());
   const updated=rows.find(x=>x.student==='ALUNO TESTE CORRIGIDO');
   assert.ok(updated && updated.authCode,'Corrected certificate was not saved in Firestore');
   let pub;
