@@ -2158,10 +2158,6 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 3h10v18H7z"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>
           <span id="certificateQueueLabel">Pendentes</span>
         </button>
-        <button class="top-action hidden" type="button" id="professorAccessButton" data-page-target="professorRequestPage">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="3"/><path d="M3 20c.8-4 2.8-6 6-6 1.2 0 2.2.3 3 .8M17 11v6M14 14h6"/></svg>
-          <span id="professorAccessLabel">Professores</span>
-        </button>
         <button class="top-action" type="button" data-last-pdf>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
           <span>Visualizar PDF</span>
@@ -2361,23 +2357,7 @@
           </div>
         </section>
 
-        <section class="workspace-page" id="adminPage">
-          <div class="workflow-box" id="accountAdminPanel">
-            <h2>Gerenciar acessos</h2>
-            <p class="firebase-status">Os acessos são cadastrados e as senhas são redefinidas diretamente no Firebase. Esta área exibe os professores autorizados.</p>
-            <p class="firebase-status">
-              <a href="https://console.firebase.google.com/project/cert-generator-3b9bb/authentication/users" target="_blank" rel="noopener noreferrer">Gerenciar logins</a>
-              ·
-              <a href="https://console.firebase.google.com/project/cert-generator-3b9bb/firestore/databases/-default-/data" target="_blank" rel="noopener noreferrer">Gerenciar perfis autorizados</a>
-            </p>
-            <div class="workflow-list" id="managedAccountsList" style="margin-top:16px">Carregando acessos...</div>
-          </div>
-
-          <div class="workflow-box" id="adminPanel" style="margin-top:16px">
-            <h2>Solicitações antigas de professor</h2>
-            <div class="workflow-list" id="professorRequestList">Nenhuma solicitação carregada.</div>
-          </div>
-        </section>
+section>
       </section>
     </main>
   </div>
@@ -2641,10 +2621,6 @@
       $$(".workspace-page").forEach(item => item.classList.toggle("active", item === page));
       if (pageId === "historyPage") loadHistory();
       if (pageId === "pendingPage") loadPendingApprovals();
-      if (pageId === "adminPage") {
-        loadProfessorRequests();
-        loadManagedAccounts();
-      }
       page.scrollIntoView({ behavior: "smooth", block: "start" });
     }
 
@@ -3677,19 +3653,10 @@
         $("#userRoleLabel").textContent = roleLabel(state.profile.role);
         $("#userNameLabel").textContent = state.profile.name || email;
         $("#certificateQueueButton").classList.remove("hidden");
-        $("#professorAccessButton").classList.toggle("hidden", !isAdmin());
         $("#certificateQueueLabel").textContent = isAdmin() ? "Aprovar Faixa" : "Pendente de aprovação";
-        if (isAdmin()) {
-          $("#professorAccessLabel").textContent = "Gerenciar acessos";
-          $("#professorAccessButton").dataset.pageTarget = "adminPage";
-        }
         setStatus("Sistema conectado. Certificados gerados serão registrados com código de autenticação.");
         await loadHistory();
         await loadPendingApprovals();
-        if (isAdmin()) {
-          await loadProfessorRequests();
-          await loadManagedAccounts();
-        }
         updatePdfButtonText();
       } catch (error) {
         console.error(error);
