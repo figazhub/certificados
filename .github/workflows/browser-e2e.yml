@@ -32,4 +32,4 @@ jobs:
       - name: Verificar instalacao Chrome
         run: which google-chrome && google-chrome --version
       - name: Teste navegador sem acessar producao
-        run: npx firebase emulators:exec --config .github/tests/firebase-emulators.json --only firestore,auth --project demo-certificates-tests "node .github/tests/browser-e2e.mjs"
+        run: npx firebase emulators:exec --config firebase-emulators.json --only firestore,auth --project demo-certificates-tests "node .github/tests/browser-e2e.mjs"
