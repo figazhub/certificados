@@ -139,13 +139,17 @@ try{
   console.log('PASS: Edit existing normal certificate and regenerate PDF');
 
   // The updated certificate must also be visible from a new session.
-  const certQuery=await env.withSecurityRulesDisabled(async ctx=>
-    getDocs(collection(ctx.firestore(),'certificates')));
+  let certQuery;
+  await env.withSecurityRulesDisabled(async ctx=>{
+    certQuery=await getDocs(collection(ctx.firestore(),'certificates'));
+  });
   const rows=certQuery.docs.map(d=>d.data());
   const updated=rows.find(x=>x.student==='ALUNO TESTE CORRIGIDO');
   assert.ok(updated && updated.authCode,'Corrected certificate was not saved in Firestore');
-  const pub=await env.withSecurityRulesDisabled(async ctx=>
-    getDoc(doc(ctx.firestore(),'publicCertificates',updated.authCode)));
+  let pub;
+  await env.withSecurityRulesDisabled(async ctx=>{
+    pub=await getDoc(doc(ctx.firestore(),'publicCertificates',updated.authCode));
+  });
   assert.equal(pub.data().student,updated.student);
   console.log('PASS: Firestore persistence and updated public certificate mirror');
 
