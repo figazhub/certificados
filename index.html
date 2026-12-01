@@ -4137,7 +4137,7 @@
         if (refreshHistory) refreshHistory.addEventListener("click", loadHistory);
         const cancelEdit = $("#cancelCertificateEditBtn");
         if (cancelEdit) cancelEdit.addEventListener("click", cancelCertificateEdit);
-        $('[data-page-target]').forEach(btn => {
+        $$('[data-page-target]').forEach(btn => {
           btn.addEventListener("click", () => showWorkspacePage(btn.dataset.pageTarget));
         });
 
