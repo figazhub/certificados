@@ -308,143 +308,7 @@ service cloud.firestore {
         && validStudentLockKey(data.studentLockKey)
         && validBelt(data.beltKey, data.beltLabel)
         && data.mainLogo in ['logo1', 'logo2', 'logo3']
-        && data.date is string && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}
-      return resource.data.status == 'valid'
-        && request.resource.data.status == 'revoked'
-        && request.resource.data.revokedAt == request.time
-        && request.resource.data.revokedByEmail == userEmail()
-        && request.resource.data.revokedByName == profile().name
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'status', 'revokedAt', 'revokedByEmail', 'revokedByName'
-        ]);
-    }
-
-    match /usersByEmail/{email} {
-      // Permite que uma conta recém-autenticada consulte apenas o próprio e-mail.
-      // Assim o frontend diferencia corretamente perfil inexistente de uma falha de regra.
-      allow get: if signedIn() && (email == userEmail() || isAdmin());
-      allow list: if isAdmin();
-      allow create, update: if isAdmin() && validUserProfile(email, request.resource.data);
-      allow delete: if isAdmin();
-    }
-
-    match /certificates/{certId} {
-      allow create: if authorized()
-        && validCertificateCore(request.resource.data)
-        && (validApprovedCreate(request.resource.data) || validPendingCreate(request.resource.data));
-
-      allow read: if authorized()
-        && (isAdmin() || resource.data.issuerEmail == userEmail());
-
-      allow update: if (isAdmin() && (
-          validApproval(certId) || validRejection(certId) || validReturnForCorrection()
-          || validBlackApprovedEdit(certId)
-        ))
-        || (authorized() && (
-          validNormalCertificateEdit(certId) || validReturnedCertificateEdit()
-        ));
-      allow delete: if isAdmin();
-    }
-
-    match /rejectedStudentLocks/{studentKey} {
-      allow get: if authorized();
-      allow list: if false;
-      allow create, update: if isAdmin() && validRejectedStudentLock(studentKey);
-      allow delete: if isAdmin();
-    }
-
-    match /publicCertificates/{authCode} {
-      allow get: if true;
-      allow list: if false;
-      allow create: if authorized()
-        && (validPublicCreate(authCode, request.resource.data)
-          || validLegacyPublicCreate(authCode, request.resource.data));
-      allow update: if (isAdmin() && validRevocation())
-        || (authorized() && validPublicCorrectedUpdate(authCode));
-      allow delete: if isAdmin();
-    }
-
-    function validProfessorRequestCreate(data) {
-      return data.keys().hasAll([
-          'email', 'name', 'graduation', 'unit', 'status', 'requestedByEmail',
-          'requestedByName', 'createdAt'
-        ])
-        && data.keys().hasOnly([
-          'email', 'name', 'graduation', 'unit', 'status', 'requestedByEmail',
-          'requestedByName', 'createdAt'
-        ])
-        && data.email is string
-        && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
-        && data.email.size() <= 254
-        && data.name is string
-        && data.name.size() > 0
-        && data.name.size() <= 160
-        && data.graduation is string
-        && data.graduation.size() > 0
-        && data.graduation.size() <= 160
-        && data.unit is string
-        && data.unit.size() > 0
-        && data.unit.size() <= 160
-        && data.status == 'pending'
-        && data.requestedByEmail == userEmail()
-        && data.requestedByName == profile().name
-        && data.createdAt == request.time;
-    }
-
-    function validProfessorApproval() {
-      return resource.data.status == 'pending'
-        && request.resource.data.status == 'approved'
-        && validRole(request.resource.data.approvedRole)
-        && request.resource.data.reviewedAt == request.time
-        && request.resource.data.reviewedByEmail == userEmail()
-        && request.resource.data.reviewedByName == profile().name
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'status', 'approvedRole', 'reviewedAt', 'reviewedByEmail', 'reviewedByName'
-        ])
-        && existsAfter(/databases/$(database)/documents/usersByEmail/$(resource.data.email))
-        && getAfter(/databases/$(database)/documents/usersByEmail/$(resource.data.email)).data.email == resource.data.email
-        && getAfter(/databases/$(database)/documents/usersByEmail/$(resource.data.email)).data.name == resource.data.name
-        && getAfter(/databases/$(database)/documents/usersByEmail/$(resource.data.email)).data.graduation == resource.data.graduation
-        && getAfter(/databases/$(database)/documents/usersByEmail/$(resource.data.email)).data.unit == resource.data.unit
-        && getAfter(/databases/$(database)/documents/usersByEmail/$(resource.data.email)).data.role == request.resource.data.approvedRole;
-    }
-
-    function validProfessorRejection() {
-      return resource.data.status == 'pending'
-        && request.resource.data.status == 'rejected'
-        && request.resource.data.rejectedReason is string
-        && request.resource.data.rejectedReason.size() > 0
-        && request.resource.data.rejectedReason.size() <= 1000
-        && request.resource.data.reviewedAt == request.time
-        && request.resource.data.reviewedByEmail == userEmail()
-        && request.resource.data.reviewedByName == profile().name
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'status', 'rejectedReason', 'reviewedAt', 'reviewedByEmail', 'reviewedByName'
-        ]);
-    }
-
-    match /certificateCorrections/{certId} {
-      allow get, list: if authorized() && (isAdmin() || resource.data.issuerEmail == userEmail());
-      allow create: if authorized() && validCorrectionRequestCreate(certId);
-      allow update: if (authorized() && validCorrectionResubmit(certId))
-        || (isAdmin() && (
-          validCorrectionApprove(certId) || validCorrectionReturn() || validCorrectionReject(certId)
-        ));
-      allow delete: if isAdmin();
-    }
-
-    match /professorRequests/{requestId} {
-      allow create: if authorized() && validProfessorRequestCreate(request.resource.data);
-      allow read: if authorized()
-        && (isAdmin() || resource.data.requestedByEmail == userEmail());
-      allow update: if isAdmin()
-        && (validProfessorApproval() || validProfessorRejection());
-      allow delete: if isAdmin();
-    }
-  }
-}
-
-)
+        && data.date is string && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
         && data.professors is list && data.professors.size() > 0 && data.professors.size() <= 5
         && data.snapshot is string && data.snapshot.size() <= 10000
         && studentIsNotLocked(data);
@@ -474,7 +338,7 @@ service cloud.firestore {
 
     function validNormalCertificateEdit(certId) {
       return resource.data.status == 'approved' && resource.data.requiresApproval == false
-        && resource.data.issuerEmail == userEmail()
+        && (resource.data.issuerEmail == userEmail() || isAdmin())
         && request.resource.data.status == 'approved' && request.resource.data.requiresApproval == false
         && !isBlackBelt(request.resource.data.beltKey)
         && validEditedFields(request.resource.data)
@@ -490,7 +354,7 @@ service cloud.firestore {
     function validReturnedCertificateEdit() {
       return resource.data.status in ['pending', 'returned']
         && resource.data.requiresApproval == true
-        && resource.data.issuerEmail == userEmail()
+        && (resource.data.issuerEmail == userEmail() || isAdmin())
         && request.resource.data.status == 'pending'
         && request.resource.data.authCode == ''
         && request.resource.data.requiresApproval == true
@@ -558,7 +422,7 @@ service cloud.firestore {
       return exists(/databases/$(database)/documents/certificates/$(certId))
         && get(/databases/$(database)/documents/certificates/$(certId)).data.status == 'approved'
         && get(/databases/$(database)/documents/certificates/$(certId)).data.requiresApproval == true
-        && get(/databases/$(database)/documents/certificates/$(certId)).data.issuerEmail == userEmail()
+        && (get(/databases/$(database)/documents/certificates/$(certId)).data.issuerEmail == userEmail() || isAdmin())
         && validCorrectionProposed(data);
     }
 
@@ -569,7 +433,7 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly([
           'issuerEmail', 'status', 'proposed', 'createdAt', 'updatedAt'
         ])
-        && request.resource.data.issuerEmail == userEmail()
+        && request.resource.data.issuerEmail == get(/databases/$(database)/documents/certificates/$(certId)).data.issuerEmail
         && request.resource.data.status == 'pending'
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time
@@ -577,9 +441,9 @@ service cloud.firestore {
     }
 
     function validCorrectionResubmit(certId) {
-      return resource.data.issuerEmail == userEmail()
+      return (resource.data.issuerEmail == userEmail() || isAdmin())
         && resource.data.status in ['returned', 'rejected']
-        && request.resource.data.issuerEmail == userEmail()
+        && request.resource.data.issuerEmail == resource.data.issuerEmail
         && request.resource.data.status == 'pending'
         && request.resource.data.updatedAt == request.time
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
@@ -755,6 +619,16 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'status', 'rejectedReason', 'reviewedAt', 'reviewedByEmail', 'reviewedByName'
         ]);
+    }
+
+    match /certificateCorrections/{certId} {
+      allow get, list: if authorized() && (isAdmin() || resource.data.issuerEmail == userEmail());
+      allow create: if authorized() && validCorrectionRequestCreate(certId);
+      allow update: if (authorized() && validCorrectionResubmit(certId))
+        || (isAdmin() && (
+          validCorrectionApprove(certId) || validCorrectionReturn() || validCorrectionReject(certId)
+        ));
+      allow delete: if isAdmin();
     }
 
     match /professorRequests/{requestId} {
