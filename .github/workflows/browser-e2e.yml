@@ -1,0 +1,35 @@
+name: Teste real de navegador
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/tests/browser-e2e.mjs"
+      - ".github/workflows/browser-e2e.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  browser-e2e:
+    name: Login, PDF, historico e aprovacao - Chromium emulado
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Instalar dependencias de navegador e Firebase
+        run: npm install --no-save --no-audit --no-fund firebase@11 @firebase/rules-unit-testing@4 firebase-tools@15 playwright-core@1.58 esbuild@0.25 html2canvas@1.4.1 jspdf@2.5.1 qrcodejs@1.0.0
+      - name: Verificar instalacao Chrome
+        run: which google-chrome && google-chrome --version
+      - name: Teste navegador sem acessar producao
+        run: npx firebase emulators:exec --only firestore,auth --project demo-certificates-tests "node .github/tests/browser-e2e.mjs"
