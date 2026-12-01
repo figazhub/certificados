@@ -118,9 +118,12 @@ service cloud.firestore {
     }
 
     function studentIsNotLocked(data) {
+      let lock = /databases/$(database)/documents/rejectedStudentLocks/$(data.studentLockKey);
       return !isBlackBelt(data.beltKey)
-        || !exists(/databases/$(database)/documents/rejectedStudentLocks/$(data.studentLockKey))
-        || get(/databases/$(database)/documents/rejectedStudentLocks/$(data.studentLockKey)).data.lockUntil <= request.time;
+        || !exists(lock)
+        || get(lock).data.lockUntil <= request.time
+        || (('rejectedAt' in get(lock).data)
+          && get(lock).data.rejectedAt + duration.value(48, 'h') <= request.time);
     }
 
     function validCertificateCore(data) {
@@ -637,7 +640,13 @@ service cloud.firestore {
     }
 
     match /certificateCorrections/{certId} {
-      allow get, list: if authorized() && (isAdmin() || resource.data.issuerEmail == userEmail());
+      // Permite consultar uma revisão ainda inexistente para registrar a primeira correção.
+      allow get: if authorized() && (
+        isAdmin()
+        || (exists(/databases/$(database)/documents/certificates/$(certId))
+          && get(/databases/$(database)/documents/certificates/$(certId)).data.issuerEmail == userEmail())
+      );
+      allow list: if authorized() && (isAdmin() || resource.data.issuerEmail == userEmail());
       allow create: if authorized() && validCorrectionRequestCreate(certId);
       allow update: if (authorized() && validCorrectionResubmit(certId))
         || (isAdmin() && (
