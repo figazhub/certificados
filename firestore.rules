@@ -118,7 +118,8 @@ service cloud.firestore {
     }
 
     function studentIsNotLocked(data) {
-      return !exists(/databases/$(database)/documents/rejectedStudentLocks/$(data.studentLockKey))
+      return !isBlackBelt(data.beltKey)
+        || !exists(/databases/$(database)/documents/rejectedStudentLocks/$(data.studentLockKey))
         || get(/databases/$(database)/documents/rejectedStudentLocks/$(data.studentLockKey)).data.lockUntil <= request.time;
     }
 
