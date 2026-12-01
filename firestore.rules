@@ -449,7 +449,7 @@ service cloud.firestore {
 
     function validCorrectionResubmit(certId) {
       return (resource.data.issuerEmail == userEmail() || isAdmin())
-        && resource.data.status in ['returned', 'rejected']
+        && resource.data.status in ['returned', 'rejected', 'approved']
         && request.resource.data.issuerEmail == resource.data.issuerEmail
         && request.resource.data.status == 'pending'
         && request.resource.data.updatedAt == request.time
@@ -548,7 +548,13 @@ service cloud.firestore {
       allow read: if authorized()
         && (isAdmin() || resource.data.issuerEmail == userEmail());
 
-      allow update: if isAdmin() && (validApproval(certId) || validRejection(certId));
+      allow update: if (isAdmin() && (
+          validApproval(certId) || validRejection(certId) || validReturnForCorrection()
+          || validBlackApprovedEdit(certId)
+        ))
+        || (authorized() && (
+          validNormalCertificateEdit(certId) || validReturnedCertificateEdit()
+        ));
       allow delete: if isAdmin();
     }
 
