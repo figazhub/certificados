@@ -2397,7 +2397,8 @@
       editingCertificateId: null,
       editingOriginalStatus: null,
       historyCache: [],
-      correctionsCache: {}
+      correctionsCache: {},
+      correctionOriginals: {}
     };
 
     const logoMap = {
@@ -3563,6 +3564,22 @@
 
     function correctionCard(doc, id) {
       const p = doc.proposed || {};
+      const original = state.correctionOriginals[id] || {};
+      const fields = [
+        ["Atleta", original.student, p.student],
+        ["Faixa", original.beltLabel, p.beltLabel],
+        ["Data", formatShortDate(original.date), formatShortDate(p.date)],
+        ["Assinaturas", (original.professors || []).map(x => x.name + (x.role ? " — " + x.role : "")).join(", "),
+          (p.professors || []).map(x => x.name + (x.role ? " — " + x.role : "")).join(", ")],
+        ["Logo", original.mainLogo || "logo1", p.mainLogo || "logo1"]
+      ];
+      const changed = fields.filter(([label, from, to]) => String(from || "") !== String(to || ""));
+      const comparison = changed.length
+        ? `<div style="margin:10px 0;overflow:auto"><table class="history-table">
+            <thead><tr><th>Campo</th><th>Atual</th><th>Correção proposta</th></tr></thead>
+            <tbody>${changed.map(([label, from, to]) => `<tr><td>${escapeHtml(label)}</td><td>${escapeHtml(from || "—")}</td><td>${escapeHtml(to || "—")}</td></tr>`).join("")}</tbody>
+          </table></div>`
+        : "<small>Nenhuma diferença detectada nos campos principais.</small>";
       const buttons = isAdmin() && doc.status === "pending" ? `
         <button class="mini-btn" type="button" data-approve-correction="${escapeHtml(id)}">Aprovar</button>
         <button class="mini-btn secondary" type="button" data-return-correction="${escapeHtml(id)}">Devolver para correção</button>
@@ -3572,6 +3589,7 @@
         <small>${escapeHtml(p.beltLabel || "")} · Solicitante: ${escapeHtml(doc.issuerEmail || "")}
           · Status: ${escapeHtml(doc.status)}
           ${doc.returnReason ? " · Motivo: " + escapeHtml(doc.returnReason) : ""}</small>
+        ${comparison}
         <div class="workflow-actions">${buttons}
         ${!isAdmin() && doc.status === "returned" ? `<button class="mini-btn" type="button" data-edit-cert="${escapeHtml(id)}">Editar e reenviar</button>` : ""}
         </div>
@@ -3596,6 +3614,15 @@
         const corrections = revisions.docs
           .map(d => ({ id: d.id, ...d.data() }))
           .filter(d => d.status === "pending" || d.status === "returned");
+        state.correctionOriginals = {};
+        await Promise.all(corrections.map(async correction => {
+          try {
+            const original = await fetchCertificate(correction.id);
+            if (original) state.correctionOriginals[correction.id] = original;
+          } catch (error) {
+            console.warn("Certificado original não disponível para comparação:", error);
+          }
+        }));
         if (isAdmin()) {
           $("#pendingTitle").textContent = "Aprovar Faixa — Professor Admin";
           list.innerHTML = `
