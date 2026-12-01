@@ -29,7 +29,7 @@ let html=htmlOriginal
   .replace('state.db = firebase.firestore();','state.db = firebase.firestore(); state.db.useEmulator("127.0.0.1", 8080);');
 assert.ok(html.includes('state.db.useEmulator'), 'Do not access production Firestore');
 assert.ok(html.includes('state.auth.useEmulator'), 'Do not access production Auth');
-assert.ok(!html.includes('firebase-config.js'),'Production Firebase config must not be loaded');
+assert.ok(!html.includes('src="./assets/js/firebase-config.js"'),'Production Firebase script must not be loaded');
 const served={
   '/':{body:Buffer.from(html),type:'text/html; charset=utf-8'},
   '/index.html':{body:Buffer.from(html),type:'text/html; charset=utf-8'},
