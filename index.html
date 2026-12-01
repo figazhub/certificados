@@ -2276,6 +2276,7 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M5 21h14"/></svg>
             Gerar PDF
           </button>
+          <button class="btn btn-light hidden" type="button" id="cancelCertificateEditBtn">Cancelar edição</button>
         </div>
 
         <div class="hint">
@@ -3120,13 +3121,13 @@
         return;
       }
 
-      const lockKey = studentLockKey($("#student").value);
-      const lockSnap = await state.db.collection("rejectedStudentLocks").doc(lockKey).get();
-      if (lockSnap.exists) {
-        const lock = lockSnap.data();
-        const lockUntil = lock.lockUntil && lock.lockUntil.toDate ? lock.lockUntil.toDate() : null;
-        if (lockUntil && lockUntil > new Date()) {
-          setStatus(`A emissão para este nome está bloqueada até ${lockUntil.toLocaleDateString("pt-BR")} por uma recusa anterior.`);
+      // O bloqueio por recusa aplica-se apenas a solicitações de faixa preta.
+      // A mesma regra é validada novamente no Firestore.
+      if (isBlackBeltKey($("#belt").value)) {
+        try {
+          await ensureStudentNotLocked(studentLockKey($("#student").value));
+        } catch (error) {
+          setStatus(error.message || "Existe um bloqueio ativo para este atleta.");
           return;
         }
       }
@@ -3138,6 +3139,11 @@
           return;
         }
         const snapshot = formSnapshot();
+        if (state.activeCertificate && ["pending", "returned"].includes(state.activeCertificate.status)
+            && state.activeCertificate.snapshot === snapshot) {
+          setStatus("Esta solicitação já está salva na nuvem. Acompanhe pela área de pendentes.");
+          return;
+        }
         const beltKey = $("#belt").value;
         const requiresApproval = isBlackBeltKey(beltKey);
 
@@ -3163,7 +3169,7 @@
         await generatePDF(event);
       } catch (error) {
         console.error(error);
-        setStatus("Não foi possível concluir a operação. Verifique a conexão e tente novamente.");
+        setStatus((error && error.message) || "Não foi possível concluir a operação. Verifique a conexão e tente novamente.");
       } finally {
         setOfficialActionBusy(false);
       }
@@ -3184,6 +3190,8 @@
       const label = state.editingCertificateId
         ? (state.editingOriginalStatus === "approved" && isBlackBeltKey($("#belt").value) ? "Enviar correção para aprovação" : "Salvar correções")
         : (requiresApproval && !canApprove() ? "Enviar para aprovação" : "Gerar PDF");
+      const cancel = $("#cancelCertificateEditBtn");
+      if (cancel) cancel.classList.toggle("hidden", !state.editingCertificateId);
       if (text) text.textContent = label;
       lowerButtons.forEach(btn => {
         const svg = btn.querySelector("svg");
@@ -3258,10 +3266,25 @@
       updatePdfButtonText();
     }
 
+    function cancelCertificateEdit() {
+      resetEditing();
+      state.activeCertificate = null;
+      updatePreview();
+      setStatus("Edição cancelada. Nenhuma alteração foi salva.");
+    }
+
+    function effectiveLockDeadline(lock) {
+      const until = lock && lock.lockUntil && lock.lockUntil.toDate ? lock.lockUntil.toDate() : null;
+      const rejected = lock && lock.rejectedAt && lock.rejectedAt.toDate ? lock.rejectedAt.toDate() : null;
+      if (!until) return null;
+      if (!rejected) return until;
+      return new Date(Math.min(until.getTime(), rejected.getTime() + 48 * 60 * 60 * 1000));
+    }
+
     async function ensureStudentNotLocked(key) {
       const snap = await state.db.collection("rejectedStudentLocks").doc(key).get();
       if (!snap.exists) return;
-      const until = snap.data().lockUntil && snap.data().lockUntil.toDate ? snap.data().lockUntil.toDate() : null;
+      const until = effectiveLockDeadline(snap.data());
       if (until && until > new Date()) {
         throw new Error("Atleta bloqueado para nova solicitação até " + until.toLocaleString("pt-BR") + ". Apenas o Professor Admin pode revogar o bloqueio.");
       }
@@ -3287,6 +3310,7 @@
           returnReason: firebase.firestore.FieldValue.delete()
         });
         setStatus("Correção enviada ao Professor Admin. Solicitação salva na nuvem.");
+        state.activeCertificate = { ...current, ...edited, id, status: "pending", snapshot: formSnapshot() };
       } else if (current.status === "approved" && current.requiresApproval) {
         const correctionRef = state.db.collection("certificateCorrections").doc(id);
         const correctionSnap = await correctionRef.get();
@@ -3304,6 +3328,7 @@
             status: "pending", proposed: edited, createdAt: ts, updatedAt: ts
           });
         }
+        state.activeCertificate = { id, status: "pending", snapshot: formSnapshot() };
         setStatus("Correção de faixa preta enviada para nova aprovação. QR Code oficial preservado enquanto aguarda.");
       } else if (current.status === "approved" && !current.requiresApproval) {
         const batch = state.db.batch();
@@ -4080,6 +4105,8 @@
         if (historySort) historySort.addEventListener("change", renderHistory);
         const refreshHistory = $("#refreshHistoryBtn");
         if (refreshHistory) refreshHistory.addEventListener("click", loadHistory);
+        const cancelEdit = $("#cancelCertificateEditBtn");
+        if (cancelEdit) cancelEdit.addEventListener("click", cancelCertificateEdit);
         $('[data-page-target]').forEach(btn => {
           btn.addEventListener("click", () => showWorkspacePage(btn.dataset.pageTarget));
         });
