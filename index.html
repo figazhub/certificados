@@ -3037,7 +3037,7 @@
       const ref = await state.db.collection("certificates").add(data);
       state.activeCertificate = { id: ref.id, ...data, createdAt: new Date() };
       updateAuthStamp();
-      setStatus("Solicitação de faixa preta enviada para aprovação do admin. O PDF oficial será liberado após aprovação.");
+      setStatus("Solicitação de faixa preta enviada para aprovação do Professor Admin. O PDF oficial será liberado após aprovação.");
       await loadHistory();
       if (canApprove()) await loadPendingApprovals();
     }
@@ -3443,8 +3443,11 @@
     function formatShortDate(value) {
       if (!value) return "sem data";
       if (value.toDate) return value.toDate().toLocaleDateString("pt-BR");
-      if (typeof value === "string") return value;
-      return "sem data";
+      if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+        const [year, month, day] = value.split("-").map(Number);
+        return new Date(year, month - 1, day).toLocaleDateString("pt-BR");
+      }
+      return String(value);
     }
 
     function certCard(cert, id, includeApprovalActions = false) {
@@ -3650,7 +3653,7 @@
           <small>${escapeHtml(request.email || "")} - ${escapeHtml(request.graduation || "Graduação não informada")} - ${escapeHtml(request.unit || "Extremo Norte")}<br>Solicitado por ${escapeHtml(request.requestedByName || request.requestedByEmail || "")}</small>
           <div class="request-actions">
             <button class="mini-btn" type="button" data-approve-professor="${escapeHtml(id)}" data-role="professor">Aprovar como professor</button>
-            <button class="mini-btn secondary" type="button" data-approve-professor="${escapeHtml(id)}" data-role="admin">Aprovar como admin</button>
+            <button class="mini-btn secondary" type="button" data-approve-professor="${escapeHtml(id)}" data-role="admin">Aprovar como Professor Admin</button>
             <button class="mini-btn secondary" type="button" data-reject-professor="${escapeHtml(id)}">Negar</button>
           </div>
         </div>`;
@@ -3660,7 +3663,7 @@
       return `
         <div class="workflow-item">
           <strong>${escapeHtml(request.name || "Professor sem nome")}</strong>
-          <small>${escapeHtml(request.email || "")} - ${escapeHtml(request.graduation || "Graduação não informada")} - ${escapeHtml(request.unit || "Extremo Norte")}<br>Status: aguardando autorização do admin.</small>
+          <small>${escapeHtml(request.email || "")} - ${escapeHtml(request.graduation || "Graduação não informada")} - ${escapeHtml(request.unit || "Extremo Norte")}<br>Status: aguardando autorização do Professor Admin.</small>
         </div>`;
     }
 
@@ -3732,7 +3735,7 @@
 
     async function rejectProfessorRequest(id) {
       if (!isAdmin()) return;
-      const reason = prompt("Motivo da negativa:") || "Cadastro negado pelo admin.";
+      const reason = prompt("Motivo da negativa:") || "Cadastro negado pelo Professor Admin.";
       await state.db.collection("professorRequests").doc(id).update({
         status: "rejected", rejectedReason: reason,
         reviewedAt: firebase.firestore.FieldValue.serverTimestamp(),
@@ -3984,7 +3987,7 @@
           state.profile = null;
           $("#appRoot").classList.add("hidden");
           $("#authScreen").classList.remove("hidden");
-          state.authNotice = "Este perfil não possui um papel permitido. O acesso é exclusivo para professores e admins.";
+          state.authNotice = "Este perfil não possui uma permissão válida. O acesso é exclusivo para Professores e Professores Admin.";
           await state.auth.signOut();
           return;
         }
