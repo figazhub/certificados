@@ -2318,7 +2318,7 @@
               <div class="approval-watermark" id="approvalWatermark">Aguardando aprovação</div>
               <div class="auth-stamp hidden" id="authStamp">
                 <div class="qr-code-box" id="qrCodeBox"></div>
-                <div class="auth-code-preview" id="authCodePreview"></div>
+                <div class="auth-code-preview" id="authCodePreview" style="display:none" aria-hidden="true"></div>
               </div>
 
               <div class="signatures count-1" id="signaturePreview"></div>
@@ -2331,6 +2331,14 @@
         <section class="workspace-page" id="historyPage">
           <div class="workflow-box">
             <h2>Histórico de certificados</h2>
+            <div class="history-tools" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0 16px">
+              <label for="historySort">Classificar por</label>
+              <select id="historySort" style="max-width:240px">
+                <option value="date">Por data</option>
+                <option value="belt">Por faixa</option>
+              </select>
+              <button type="button" class="mini-btn secondary" id="refreshHistoryBtn">Atualizar</button>
+            </div>
             <div class="workflow-list" id="historyList">Carregando histórico...</div>
           </div>
         </section>
@@ -2357,7 +2365,6 @@
           </div>
         </section>
 
-section>
       </section>
     </main>
   </div>
@@ -2385,7 +2392,11 @@ section>
       activeCertificate: null,
       lastPdfUrl: "",
       lastSnapshot: "",
-      officialActionBusy: false
+      officialActionBusy: false,
+      editingCertificateId: null,
+      editingOriginalStatus: null,
+      historyCache: [],
+      correctionsCache: {}
     };
 
     const logoMap = {
@@ -2486,7 +2497,7 @@ section>
     }
 
     function roleLabel(role) {
-      return ({ professor: "Professor", admin: "Admin" })[role] || "Usuário sem permissão";
+      return ({ professor: "Professor", admin: "Professor Admin" })[role] || "Usuário sem permissão";
     }
 
     function canApprove() {
@@ -3058,7 +3069,8 @@ section>
     }
 
     async function rejectCertificate(id) {
-      const reason = prompt("Motivo da recusa/correção:") || "Solicitação recusada pelo admin.";
+      const reason = (prompt("Motivo da recusa (bloqueio de 48h):") || "").trim();
+      if (!reason) return;
       const certificateRef = state.db.collection("certificates").doc(id);
       const snapshot = await certificateRef.get();
       if (!snapshot.exists || snapshot.data().status !== "pending") return;
@@ -3066,7 +3078,7 @@ section>
       const lockKey = certificate.studentLockKey || studentLockKey(certificate.student || certificate.studentUpper);
       if (!lockKey) throw new Error("Não foi possível identificar o nome do atleta para a trava de recusa.");
       const lockRef = state.db.collection("rejectedStudentLocks").doc(lockKey);
-      const lockUntil = firebase.firestore.Timestamp.fromDate(new Date(Date.now() + 30 * 24 * 60 * 60 * 1000));
+      const lockUntil = firebase.firestore.Timestamp.fromDate(new Date(Date.now() + 48 * 60 * 60 * 1000));
       const batch = state.db.batch();
       batch.update(certificateRef, {
         status: "rejected",
@@ -3084,7 +3096,7 @@ section>
         lockUntil
       });
       await batch.commit();
-      setStatus(`Faixa recusada. ${certificate.student || "Este atleta"} ficará bloqueado para nova emissão até ${lockUntil.toLocaleDateString("pt-BR")}.`);
+      setStatus(`Faixa recusada. Novo pedido bloqueado por 48h (até ${lockUntil.toLocaleString("pt-BR")}).`);
       await loadPendingApprovals();
       await loadHistory();
     }
@@ -3121,6 +3133,10 @@ section>
 
       setOfficialActionBusy(true);
       try {
+        if (state.editingCertificateId) {
+          await saveCertificateEdits();
+          return;
+        }
         const snapshot = formSnapshot();
         const beltKey = $("#belt").value;
         const requiresApproval = isBlackBeltKey(beltKey);
@@ -3136,7 +3152,7 @@ section>
         }
 
         if (requiresApproval && canApprove()) {
-          const confirmed = confirm("Faixa preta exige aprovação. Como seu perfil é admin, deseja aprovar e gerar agora?");
+          const confirmed = confirm("Faixa preta exige aprovação. Como Professor Admin, deseja aprovar e gerar agora?");
           if (!confirmed) {
             await submitForApproval();
             return;
@@ -3165,7 +3181,9 @@ section>
       const text = $("#pdfButtonText");
       const lowerButtons = $$(".btn-orange[data-pdf]");
       const requiresApproval = isBlackBeltKey($("#belt").value);
-      const label = requiresApproval && !canApprove() ? "Enviar para aprovação" : "Gerar PDF";
+      const label = state.editingCertificateId
+        ? (state.editingOriginalStatus === "approved" && isBlackBeltKey($("#belt").value) ? "Enviar correção para aprovação" : "Salvar correções")
+        : (requiresApproval && !canApprove() ? "Enviar para aprovação" : "Gerar PDF");
       if (text) text.textContent = label;
       lowerButtons.forEach(btn => {
         const svg = btn.querySelector("svg");
@@ -3180,10 +3198,220 @@ section>
       state.professors = Array.isArray(cert.professors) && cert.professors.length ? cert.professors : [{ name: "", role: "" }];
       $("#mainLogo").value = cert.mainLogo || "logo1";
       renderProfessorFields();
-      state.activeCertificate = cert;
-      state.activeCertificate.snapshot = formSnapshot();
+      state.activeCertificate = { ...cert, snapshot: formSnapshot() };
       updatePreview();
       showWorkspacePage("certificatePage");
+    }
+
+
+    function editedCertificateFields() {
+      const p = formPayload("approved");
+      return {
+        student: p.student, studentUpper: p.studentUpper, studentLockKey: p.studentLockKey,
+        beltKey: p.beltKey, beltLabel: p.beltLabel, mainLogo: p.mainLogo,
+        date: p.date, professors: p.professors, snapshot: p.snapshot
+      };
+    }
+
+    function editAllowed(cert) {
+      return !!(isAdmin() || (state.user && cert.issuerEmail === state.user.email));
+    }
+
+    async function editCertificate(id) {
+      const cert = await fetchCertificate(id);
+      if (!cert || !editAllowed(cert)) {
+        setStatus("Você não tem permissão para editar este certificado.");
+        return;
+      }
+      if (cert.status === "rejected") {
+        setStatus("Certificado recusado não pode ser editado. Aguarde o fim do bloqueio ou solicite ao Professor Admin a revogação.");
+        return;
+      }
+      let draft = cert;
+      if (cert.status === "approved" && cert.requiresApproval) {
+        const correction = await state.db.collection("certificateCorrections").doc(id).get();
+        if (correction.exists) {
+          const data = correction.data();
+          if (data.status === "pending") {
+            setStatus("Já existe uma correção aguardando aprovação do Professor Admin.");
+            return;
+          }
+          if (data.status === "returned" && data.proposed) {
+            draft = { ...cert, ...data.proposed };
+          }
+        }
+      }
+      state.editingCertificateId = id;
+      state.editingOriginalStatus = cert.status;
+      fillFormFromCertificate(draft);
+      state.activeCertificate = null;
+      updateAuthStamp();
+      updatePdfButtonText();
+      setStatus(cert.status === "approved" && cert.requiresApproval
+        ? "Edite os dados e envie para nova aprovação. O certificado já autorizado continua válido até a aprovação da correção."
+        : "Corrija os dados e clique em Salvar correções.");
+    }
+
+    function resetEditing() {
+      state.editingCertificateId = null;
+      state.editingOriginalStatus = null;
+      updatePdfButtonText();
+    }
+
+    async function ensureStudentNotLocked(key) {
+      const snap = await state.db.collection("rejectedStudentLocks").doc(key).get();
+      if (!snap.exists) return;
+      const until = snap.data().lockUntil && snap.data().lockUntil.toDate ? snap.data().lockUntil.toDate() : null;
+      if (until && until > new Date()) {
+        throw new Error("Atleta bloqueado para nova solicitação até " + until.toLocaleString("pt-BR") + ". Apenas o Professor Admin pode revogar o bloqueio.");
+      }
+    }
+
+    async function saveCertificateEdits() {
+      const id = state.editingCertificateId;
+      const ref = state.db.collection("certificates").doc(id);
+      const snap = await ref.get();
+      if (!snap.exists) throw new Error("Certificado não encontrado.");
+      const current = snap.data();
+      if (!editAllowed(current)) throw new Error("Sem permissão de edição.");
+      const edited = editedCertificateFields();
+      if (current.requiresApproval !== isBlackBeltKey(edited.beltKey)) {
+        throw new Error("Não é permitido trocar entre faixa preta e outras faixas durante uma correção. Faça uma nova solicitação.");
+      }
+      await ensureStudentNotLocked(edited.studentLockKey);
+      const ts = firebase.firestore.FieldValue.serverTimestamp();
+      if (current.status === "pending" || current.status === "returned") {
+        if (!current.requiresApproval) throw new Error("Estado inválido do certificado.");
+        await ref.update({
+          ...edited, status: "pending", editedAt: ts, editedByEmail: state.user.email,
+          returnReason: firebase.firestore.FieldValue.delete()
+        });
+        setStatus("Correção enviada ao Professor Admin. Solicitação salva na nuvem.");
+      } else if (current.status === "approved" && current.requiresApproval) {
+        const correctionRef = state.db.collection("certificateCorrections").doc(id);
+        const correctionSnap = await correctionRef.get();
+        if (correctionSnap.exists && correctionSnap.data().status === "pending") {
+          throw new Error("Este certificado já possui uma correção pendente.");
+        }
+        if (correctionSnap.exists) {
+          await correctionRef.update({
+            proposed: edited, status: "pending", updatedAt: ts,
+            returnReason: firebase.firestore.FieldValue.delete()
+          });
+        } else {
+          await correctionRef.set({
+            issuerEmail: current.issuerEmail,
+            status: "pending", proposed: edited, createdAt: ts, updatedAt: ts
+          });
+        }
+        setStatus("Correção de faixa preta enviada para nova aprovação. QR Code oficial preservado enquanto aguarda.");
+      } else if (current.status === "approved" && !current.requiresApproval) {
+        const batch = state.db.batch();
+        const update = { ...edited, correctedAt: ts, correctedByEmail: state.user.email };
+        batch.update(ref, update);
+        batch.update(state.db.collection("publicCertificates").doc(current.authCode), {
+          student: edited.student, beltLabel: edited.beltLabel,
+          date: edited.date, professors: edited.professors, correctedAt: ts,
+          correctedByEmail: state.user.email
+        });
+        await batch.commit();
+        const refreshed = await fetchCertificate(id);
+        state.activeCertificate = refreshed;
+        state.activeCertificate.snapshot = formSnapshot();
+        setStatus("Certificado atualizado. O QR Code original já exibe os dados corrigidos.");
+        await generatePDF();
+      } else {
+        throw new Error("Este certificado não aceita edição no estado atual.");
+      }
+      resetEditing();
+      await loadHistory();
+      await loadPendingApprovals();
+    }
+
+    async function returnCertificateForCorrection(id) {
+      if (!isAdmin()) return;
+      const reason = (prompt("Descreva a correção necessária (sem bloqueio):") || "").trim();
+      if (!reason) return;
+      await state.db.collection("certificates").doc(id).update({
+        status: "returned", returnReason: reason,
+        returnedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        returnedByEmail: state.user.email
+      });
+      setStatus("Solicitação devolvida para correção, sem bloqueio.");
+      await loadPendingApprovals(); await loadHistory();
+    }
+
+    async function resolveBlackCorrection(id, action) {
+      if (!isAdmin()) return;
+      const correctionRef = state.db.collection("certificateCorrections").doc(id);
+      const snap = await correctionRef.get();
+      if (!snap.exists || snap.data().status !== "pending") return;
+      const correction = snap.data(), proposed = correction.proposed;
+      const ts = firebase.firestore.FieldValue.serverTimestamp();
+      if (action === "returned") {
+        const reason = (prompt("Correção necessária (sem bloqueio):") || "").trim();
+        if (!reason) return;
+        await correctionRef.update({
+          status: "returned", returnReason: reason,
+          reviewedAt: ts, reviewedByEmail: state.user.email
+        });
+      } else if (action === "rejected") {
+        const reason = (prompt("Motivo da recusa (bloqueio de 48h):") || "").trim();
+        if (!reason) return;
+        const until = firebase.firestore.Timestamp.fromDate(new Date(Date.now() + 48 * 60 * 60 * 1000));
+        const batch = state.db.batch();
+        batch.update(correctionRef, {
+          status: "rejected", rejectionReason: reason, reviewedAt: ts, reviewedByEmail: state.user.email
+        });
+        batch.set(state.db.collection("rejectedStudentLocks").doc(proposed.studentLockKey), {
+          certificateId: id, studentLockKey: proposed.studentLockKey,
+          studentUpper: proposed.studentUpper, rejectedAt: ts, lockUntil: until
+        });
+        await batch.commit();
+      } else if (action === "approved") {
+        const certRef = state.db.collection("certificates").doc(id);
+        const certSnap = await certRef.get();
+        if (!certSnap.exists || certSnap.data().status !== "approved") {
+          throw new Error("O certificado original não está aprovado.");
+        }
+        await ensureStudentNotLocked(proposed.studentLockKey);
+        const batch = state.db.batch();
+        batch.update(certRef, { ...proposed, correctedAt: ts, correctedByEmail: state.user.email });
+        batch.update(state.db.collection("publicCertificates").doc(certSnap.data().authCode), {
+          student: proposed.student, beltLabel: proposed.beltLabel, date: proposed.date,
+          professors: proposed.professors, correctedAt: ts, correctedByEmail: state.user.email
+        });
+        batch.update(correctionRef, {
+          status: "approved", reviewedAt: ts, reviewedByEmail: state.user.email
+        });
+        await batch.commit();
+      }
+      setStatus(action === "approved" ? "Correção aprovada. QR Code oficial atualizado."
+        : action === "returned" ? "Correção devolvida, sem bloqueio." : "Correção recusada. Bloqueio de 48h aplicado.");
+      await loadPendingApprovals(); await loadHistory();
+    }
+
+    async function revokeStudentLock(id) {
+      if (!isAdmin()) return;
+      const cert = await fetchCertificate(id);
+      if (!cert) return;
+      let key = cert.studentLockKey;
+      if (cert.status === "approved") {
+        const revision = await state.db.collection("certificateCorrections").doc(id).get();
+        if (revision.exists && revision.data().status === "rejected") {
+          key = revision.data().proposed.studentLockKey;
+        }
+      }
+      const lockRef = state.db.collection("rejectedStudentLocks").doc(key);
+      const lock = await lockRef.get();
+      if (!lock.exists || lock.data().certificateId !== id) {
+        setStatus("Nenhum bloqueio ativo encontrado para esse certificado.");
+        return;
+      }
+      if (!confirm("Revogar o bloqueio de 48 horas deste atleta?")) return;
+      await lockRef.delete();
+      setStatus("Bloqueio revogado pelo Professor Admin.");
+      await loadHistory();
     }
 
     function formatShortDate(value) {
@@ -3194,29 +3422,83 @@ section>
     }
 
     function certCard(cert, id, includeApprovalActions = false) {
-      const statusText = cert.status === "approved" ? "aprovado" : cert.status === "pending" ? "pendente" : "recusado";
+      const labels = { approved: "aprovado", pending: "pendente", returned: "devolvido para correção", rejected: "recusado" };
+      const statusText = labels[cert.status] || cert.status;
       const canGenerate = cert.status === "approved";
       const rejectionReason = cert.status === "rejected" && cert.rejectedReason
-        ? `<small class="rejection-reason">Motivo da recusa: ${escapeHtml(cert.rejectedReason)}</small>`
-        : "";
+        ? `<small class="rejection-reason">Motivo da recusa: ${escapeHtml(cert.rejectedReason)}</small>` : "";
+      const returnReason = cert.status === "returned" && cert.returnReason
+        ? `<small>Correção solicitada: ${escapeHtml(cert.returnReason)}</small>` : "";
+      const canEdit = editAllowed(cert) && cert.status !== "rejected";
       return `
         <div class="workflow-item ${cert.status === "rejected" ? "rejected" : ""}" data-cert-id="${escapeHtml(id)}">
           <strong>${escapeHtml(cert.student || "Atleta sem nome")}</strong>
-          <small>${escapeHtml(cert.beltLabel || "")}${cert.unit ? " - " + escapeHtml(cert.unit) : ""}<br>Status: ${statusText}${cert.authCode ? " - Código: " + escapeHtml(cert.authCode) : ""}</small>
-          ${rejectionReason}
+          <small>${escapeHtml(cert.beltLabel || "")}${cert.unit ? " - " + escapeHtml(cert.unit) : ""}<br>Status: ${escapeHtml(statusText)}${cert.authCode ? " - Código: " + escapeHtml(cert.authCode) : ""}</small>
+          ${rejectionReason}${returnReason}
           <div class="workflow-actions">
-            <button class="mini-btn secondary" type="button" data-load-cert="${escapeHtml(id)}">Carregar</button>
+            ${canEdit ? `<button class="mini-btn secondary" type="button" data-edit-cert="${escapeHtml(id)}">Editar</button>` : ""}
             ${canGenerate ? `<button class="mini-btn" type="button" data-generate-cert="${escapeHtml(id)}">Gerar PDF</button>` : ""}
-            ${includeApprovalActions ? `<button class="mini-btn" type="button" data-approve-cert="${escapeHtml(id)}">Aprovar</button><button class="mini-btn secondary" type="button" data-reject-cert="${escapeHtml(id)}">Recusar</button>` : ""}
+            ${includeApprovalActions ? `
+              <button class="mini-btn" type="button" data-approve-cert="${escapeHtml(id)}">Aprovar</button>
+              <button class="mini-btn secondary" type="button" data-return-cert="${escapeHtml(id)}">Devolver para correção</button>
+              <button class="mini-btn secondary" type="button" data-reject-cert="${escapeHtml(id)}">Recusar</button>` : ""}
+            ${isAdmin() && cert.status === "rejected" ? `<button class="mini-btn secondary" type="button" data-unlock-cert="${escapeHtml(id)}">Revogar bloqueio</button>` : ""}
           </div>
-        </div>
-      `;
+        </div>`;
     }
 
     async function fetchCertificate(id) {
       const snap = await state.db.collection("certificates").doc(id).get();
       if (!snap.exists) return null;
       return { id: snap.id, ...snap.data() };
+    }
+
+
+    function historySortOption() {
+      return $("#historySort") ? $("#historySort").value : "date";
+    }
+
+    function renderHistory() {
+      const list = $("#historyList");
+      if (!list) return;
+      let docs = (state.historyCache || []).slice();
+      const sort = historySortOption();
+      docs.sort((a, b) => {
+        if (sort === "professor") return String(a.issuerName || a.issuerEmail || "").localeCompare(String(b.issuerName || b.issuerEmail || ""), "pt-BR")
+          || String(b.date || "").localeCompare(String(a.date || ""));
+        if (sort === "belt") return String(a.beltLabel || "").localeCompare(String(b.beltLabel || ""), "pt-BR")
+          || String(b.date || "").localeCompare(String(a.date || ""));
+        return String(b.date || "").localeCompare(String(a.date || ""))
+          || String(a.student || "").localeCompare(String(b.student || ""), "pt-BR");
+      });
+      if (!docs.length) {
+        list.textContent = "Nenhum certificado registrado ainda.";
+        return;
+      }
+      const labels = { approved: "Aprovado", pending: "Pendente", returned: "Devolvido para correção", rejected: "Recusado" };
+      list.innerHTML = `<div class="history-table-wrap">
+        <table class="history-table">
+          <thead><tr>${isAdmin() ? "<th>Professor</th>" : ""}<th>Nome do aluno</th><th>Data da graduação</th><th>Faixa</th><th>Status</th><th>Ações</th></tr></thead>
+          <tbody>${docs.map(doc => {
+            const correction = state.correctionsCache[doc.id];
+            const correctionLabel = correction && correction.status === "pending" ? "<small>Correção aguardando aprovação</small>"
+              : correction && correction.status === "returned" ? "<small>Correção devolvida</small>"
+              : correction && correction.status === "rejected" ? "<small>Correção recusada</small>" : "";
+            const canEdit = editAllowed(doc) && doc.status !== "rejected"
+              && !(correction && correction.status === "pending");
+            return `<tr>
+              ${isAdmin() ? `<td>${escapeHtml(doc.issuerName || doc.issuerEmail || "-")}</td>` : ""}
+              <td>${escapeHtml(doc.student || "Atleta sem nome")}</td>
+              <td>${escapeHtml(formatShortDate(doc.date))}</td>
+              <td>${escapeHtml(doc.beltLabel || "-")}</td>
+              <td>${escapeHtml(labels[doc.status] || doc.status)} ${correctionLabel}
+                ${doc.returnReason && doc.status === "returned" ? `<small>${escapeHtml(doc.returnReason)}</small>` : ""}</td>
+              <td>
+                ${canEdit ? `<button class="mini-btn secondary" type="button" data-edit-cert="${escapeHtml(doc.id)}">Editar</button>` : ""}
+                ${doc.status === "approved" ? `<button class="mini-btn" type="button" data-generate-cert="${escapeHtml(doc.id)}">Gerar PDF</button>` : ""}
+                ${isAdmin() && (doc.status === "rejected" || (correction && correction.status === "rejected")) ? `<button class="mini-btn secondary" type="button" data-unlock-cert="${escapeHtml(doc.id)}">Revogar bloqueio</button>` : ""}
+              </td></tr>`;
+          }).join("")}</tbody></table></div>`;
     }
 
     async function loadHistory() {
@@ -3227,93 +3509,85 @@ section>
       }
       list.textContent = "Carregando histórico...";
       try {
+        const select = $("#historySort");
+        if (select) {
+          const adminOption = select.querySelector('[value="professor"]');
+          if (isAdmin() && !adminOption) select.insertAdjacentHTML("afterbegin", '<option value="professor">Por professor</option>');
+          if (!isAdmin() && adminOption) adminOption.remove();
+        }
         let query = state.db.collection("certificates");
-        if (!canApprove()) query = query.where("issuerEmail", "==", state.user.email);
-        const snap = await query.limit(30).get();
-        const docs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-        docs.sort((a, b) => {
-          const ta = a.createdAt && a.createdAt.toMillis ? a.createdAt.toMillis() : 0;
-          const tb = b.createdAt && b.createdAt.toMillis ? b.createdAt.toMillis() : 0;
-          return tb - ta;
-        });
-        if (!docs.length) {
-          list.textContent = "Nenhum certificado registrado ainda.";
-          return;
-        }
-        if (isAdmin()) {
-          list.innerHTML = `
-            <div class="history-table-wrap">
-              <table class="history-table">
-                <thead><tr><th>Professor</th><th>Nome do aluno</th><th>Data da graduação</th><th>Faixa</th><th>Status</th><th>Ações</th></tr></thead>
-                <tbody>${docs.map(doc => `
-                  <tr>
-                    <td>${escapeHtml(doc.issuerName || doc.issuerEmail || "-")}</td>
-                    <td>${escapeHtml(doc.student || "Atleta sem nome")}</td>
-                    <td>${escapeHtml(formatShortDate(doc.date))}</td>
-                    <td>${escapeHtml(doc.beltLabel || "-")}</td>
-                    <td>${escapeHtml(doc.status === "approved" ? "Aprovado" : doc.status === "pending" ? "Pendente" : "Recusado")}${doc.status === "rejected" && doc.rejectedReason ? `<br><small class="rejection-reason">${escapeHtml(doc.rejectedReason)}</small>` : ""}</td>
-                    <td><button class="mini-btn secondary" type="button" data-load-cert="${escapeHtml(doc.id)}">Carregar</button></td>
-                  </tr>`).join("")}</tbody>
-              </table>
-            </div>`;
-        } else {
-          list.innerHTML = docs.map(doc => certCard(doc, doc.id, false)).join("");
-        }
+        if (!isAdmin()) query = query.where("issuerEmail", "==", state.user.email);
+        const snap = await query.limit(200).get();
+        state.historyCache = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        state.correctionsCache = {};
+        await Promise.all(state.historyCache.filter(d => d.requiresApproval && d.status === "approved").map(async d => {
+          try {
+            const correction = await state.db.collection("certificateCorrections").doc(d.id).get();
+            if (correction.exists) state.correctionsCache[d.id] = correction.data();
+          } catch (error) {
+            console.warn("Correção indisponível:", error);
+          }
+        }));
+        renderHistory();
       } catch (error) {
         console.error(error);
         list.textContent = "Não foi possível carregar o histórico. Confira as regras do Firestore.";
       }
     }
 
+
+    function correctionCard(doc, id) {
+      const p = doc.proposed || {};
+      const buttons = isAdmin() && doc.status === "pending" ? `
+        <button class="mini-btn" type="button" data-approve-correction="${escapeHtml(id)}">Aprovar</button>
+        <button class="mini-btn secondary" type="button" data-return-correction="${escapeHtml(id)}">Devolver para correção</button>
+        <button class="mini-btn secondary" type="button" data-reject-correction="${escapeHtml(id)}">Recusar</button>` : "";
+      return `<div class="workflow-item">
+        <strong>Correção de faixa preta — ${escapeHtml(p.student || "Atleta")}</strong>
+        <small>${escapeHtml(p.beltLabel || "")} · Solicitante: ${escapeHtml(doc.issuerEmail || "")}
+          · Status: ${escapeHtml(doc.status)}
+          ${doc.returnReason ? " · Motivo: " + escapeHtml(doc.returnReason) : ""}</small>
+        <div class="workflow-actions">${buttons}
+        ${!isAdmin() && doc.status === "returned" ? `<button class="mini-btn" type="button" data-edit-cert="${escapeHtml(id)}">Editar e reenviar</button>` : ""}
+        </div>
+      </div>`;
+    }
+
     async function loadPendingApprovals() {
-      const panel = $("#pendingPanel");
-      const list = $("#pendingList");
-      if (!state.user || !state.profile) {
-        panel.classList.add("hidden");
-        return;
-      }
+      const panel = $("#pendingPanel"), list = $("#pendingList");
+      if (!state.user || !state.profile) { panel.classList.add("hidden"); return; }
       panel.classList.remove("hidden");
-      list.textContent = "Carregando aprovações...";
+      list.textContent = "Carregando solicitações...";
       try {
         let query = state.db.collection("certificates");
+        if (isAdmin()) query = query.where("status", "==", "pending");
+        else query = query.where("issuerEmail", "==", state.user.email);
+        const snap = await query.limit(100).get();
+        const docs = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+          .filter(d => isAdmin() || d.requiresApproval && (d.status === "pending" || d.status === "returned"));
+        let correctionQuery = state.db.collection("certificateCorrections");
+        if (!isAdmin()) correctionQuery = correctionQuery.where("issuerEmail", "==", state.user.email);
+        const revisions = await correctionQuery.limit(100).get();
+        const corrections = revisions.docs
+          .map(d => ({ id: d.id, ...d.data() }))
+          .filter(d => d.status === "pending" || d.status === "returned");
         if (isAdmin()) {
-          $("#pendingTitle").textContent = "Aprovar Faixa";
-          query = query.where("status", "==", "pending");
+          $("#pendingTitle").textContent = "Aprovar Faixa — Professor Admin";
+          list.innerHTML = `
+            <h3 class="workflow-subheading">Certificados de faixa preta</h3>
+            ${docs.length ? docs.map(d => certCard(d,d.id,true)).join("") : "Nenhuma solicitação pendente."}
+            <h3 class="workflow-subheading">Correções de certificados já autorizados</h3>
+            ${corrections.filter(d=>d.status==="pending").length ? corrections.filter(d=>d.status==="pending").map(d => correctionCard(d,d.id)).join("") : "Nenhuma correção pendente."}`;
         } else {
-          $("#pendingTitle").textContent = "Pendente de aprovação";
-          query = query
-            .where("issuerEmail", "==", state.user.email)
-            .where("status", "==", "pending");
+          $("#pendingTitle").textContent = "Solicitações de faixa preta";
+          list.innerHTML = `<h3 class="workflow-subheading">Solicitações</h3>
+            ${docs.length ? docs.map(d => certCard(d,d.id,false)).join("") : "Nenhuma solicitação pendente."}
+            <h3 class="workflow-subheading">Revisões de certificados já autorizados</h3>
+            ${corrections.length ? corrections.map(d=>correctionCard(d,d.id)).join("") : "Nenhuma correção pendente."}`;
         }
-        const snap = await query.limit(50).get();
-        const docs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-        if (isAdmin()) {
-          list.innerHTML = docs.length ? docs.map(doc => certCard(doc, doc.id, true)).join("") : "Nenhuma faixa preta pendente.";
-          return;
-        }
-
-        // A regra permite ao professor consultar somente solicitações que ele enviou.
-        const requestSnap = await state.db.collection("professorRequests")
-          .where("requestedByEmail", "==", state.user.email)
-          .limit(50)
-          .get();
-        const requests = requestSnap.docs
-          .map(doc => ({ id: doc.id, ...doc.data() }))
-          .filter(request => request.status === "pending");
-        const certificateMarkup = docs.length
-          ? docs.map(doc => certCard(doc, doc.id, false)).join("")
-          : "Nenhuma faixa preta pendente.";
-        const requestMarkup = requests.length
-          ? requests.map(request => pendingProfessorRequestCard(request)).join("")
-          : "Nenhum cadastro de professor aguardando aprovação.";
-        list.innerHTML = `
-          <h3 class="workflow-subheading">Faixas pretas</h3>
-          ${certificateMarkup}
-          <h3 class="workflow-subheading">Cadastros de professor</h3>
-          ${requestMarkup}`;
       } catch (error) {
         console.error(error);
-        list.textContent = "Não foi possível carregar aprovações pendentes.";
+        list.textContent = "Não foi possível carregar as solicitações. Confira conexão e regras Firestore.";
       }
     }
 
@@ -3537,16 +3811,30 @@ section>
         const gen = e.target.closest("[data-generate-cert]");
         const approve = e.target.closest("[data-approve-cert]");
         const reject = e.target.closest("[data-reject-cert]");
+        const edit = e.target.closest("[data-edit-cert]");
+        const returned = e.target.closest("[data-return-cert]");
+        const correctionApprove = e.target.closest("[data-approve-correction]");
+        const correctionReturn = e.target.closest("[data-return-correction]");
+        const correctionReject = e.target.closest("[data-reject-correction]");
+        const unlock = e.target.closest("[data-unlock-cert]");
         const approveProfessor = e.target.closest("[data-approve-professor]");
         const rejectProfessor = e.target.closest("[data-reject-professor]");
         const resetManaged = e.target.closest("[data-reset-managed]");
         const toggleManaged = e.target.closest("[data-toggle-managed]");
         try {
+          if (edit) await editCertificate(edit.dataset.editCert);
+          if (returned) await returnCertificateForCorrection(returned.dataset.returnCert);
+          if (correctionApprove) await resolveBlackCorrection(correctionApprove.dataset.approveCorrection, "approved");
+          if (correctionReturn) await resolveBlackCorrection(correctionReturn.dataset.returnCorrection, "returned");
+          if (correctionReject) await resolveBlackCorrection(correctionReject.dataset.rejectCorrection, "rejected");
+          if (unlock) await revokeStudentLock(unlock.dataset.unlockCert);
           if (load) {
+            resetEditing();
             const cert = await fetchCertificate(load.dataset.loadCert);
             if (cert) fillFormFromCertificate(cert);
           }
           if (gen) {
+            resetEditing();
             const cert = await fetchCertificate(gen.dataset.generateCert);
             if (cert) {
               fillFormFromCertificate(cert);
@@ -3561,7 +3849,7 @@ section>
           if (toggleManaged) await toggleManagedAccount(toggleManaged.dataset.toggleManaged, toggleManaged.dataset.disabled === "true");
         } catch (error) {
           console.error(error);
-          setStatus("Falha na operação. Confira console, login e regras do Firestore.");
+          setStatus((error && error.message) || "Falha na operação. Confira console, login e regras do Firestore.");
         }
       });
     }
@@ -3788,7 +4076,11 @@ section>
           });
         }
 
-        $$('[data-page-target]').forEach(btn => {
+        const historySort = $("#historySort");
+        if (historySort) historySort.addEventListener("change", renderHistory);
+        const refreshHistory = $("#refreshHistoryBtn");
+        if (refreshHistory) refreshHistory.addEventListener("click", loadHistory);
+        $('[data-page-target]').forEach(btn => {
           btn.addEventListener("click", () => showWorkspacePage(btn.dataset.pageTarget));
         });
 
