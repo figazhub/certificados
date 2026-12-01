@@ -131,9 +131,12 @@ try{
 
   await page.locator('#historyList [data-edit-cert]').first().click();
   await page.locator('#student').fill('ALUNO TESTE CORRIGIDO');
-  await page.locator('.actions [data-pdf]').click();
-  await page.waitForFunction(()=>document.querySelector('#status')?.textContent?.includes('QR Code original'),{timeout:20000});
-  console.log('PASS: Edit existing normal certificate and update public QR data');
+  const [correctedDownload]=await Promise.all([
+    page.waitForEvent('download',{timeout:30000}),
+    page.locator('.actions [data-pdf]').click()
+  ]);
+  assert.ok(fs.statSync(await correctedDownload.path()).size>10000);
+  console.log('PASS: Edit existing normal certificate and regenerate PDF');
 
   // The updated certificate must also be visible from a new session.
   const certQuery=await env.withSecurityRulesDisabled(async ctx=>
