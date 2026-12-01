@@ -31,7 +31,7 @@ service cloud.firestore {
     }
 
     function validRole(role) {
-      return role == 'professor' || role == 'admin';
+      return role == 'professor' || role == 'admin'; // admin = Professor Admin na interface
     }
 
     // Mantém clientes em cache funcionando apenas durante o rollout do novo esquema.
@@ -234,13 +234,16 @@ service cloud.firestore {
         && data.keys().hasAll(['certificateId', 'studentLockKey', 'studentUpper', 'rejectedAt', 'lockUntil'])
         && data.certificateId is string
         && existsAfter(/databases/$(database)/documents/certificates/$(data.certificateId))
-        && certificate.status == 'rejected'
+        && (certificate.status == 'rejected'
+          || (existsAfter(/databases/$(database)/documents/certificateCorrections/$(data.certificateId))
+            && getAfter(/databases/$(database)/documents/certificateCorrections/$(data.certificateId)).data.status == 'rejected'
+            && getAfter(/databases/$(database)/documents/certificateCorrections/$(data.certificateId)).data.proposed.studentLockKey == studentKey))
         && data.studentLockKey == studentKey
         && data.studentLockKey == certificate.studentLockKey
         && data.studentUpper == certificate.studentUpper
         && data.rejectedAt == request.time
-        && data.lockUntil > request.time + duration.value(719, 'h')
-        && data.lockUntil < request.time + duration.value(721, 'h');
+        && data.lockUntil > request.time + duration.value(47, 'h')
+        && data.lockUntil < request.time + duration.value(49, 'h');
     }
 
     function certificateAfter(certId) {
@@ -295,6 +298,355 @@ service cloud.firestore {
         && (data.issuerEmail == userEmail() || isAdmin())
         && data.status == 'valid'
         && data.issuedAt == request.time;
+    }
+
+
+    // Um certificado aprovado preserva o código original enquanto é corrigido.
+    function validEditedFields(data) {
+      return data.student is string && data.student.size() > 0 && data.student.size() <= 160
+        && data.studentUpper is string && data.studentUpper.size() > 0 && data.studentUpper.size() <= 200
+        && validStudentLockKey(data.studentLockKey)
+        && validBelt(data.beltKey, data.beltLabel)
+        && data.mainLogo in ['logo1', 'logo2', 'logo3']
+        && data.date is string && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}
+      return resource.data.status == 'valid'
+        && request.resource.data.status == 'revoked'
+        && request.resource.data.revokedAt == request.time
+        && request.resource.data.revokedByEmail == userEmail()
+        && request.resource.data.revokedByName == profile().name
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'revokedAt', 'revokedByEmail', 'revokedByName'
+        ]);
+    }
+
+    match /usersByEmail/{email} {
+      // Permite que uma conta recém-autenticada consulte apenas o próprio e-mail.
+      // Assim o frontend diferencia corretamente perfil inexistente de uma falha de regra.
+      allow get: if signedIn() && (email == userEmail() || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && validUserProfile(email, request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /certificates/{certId} {
+      allow create: if authorized()
+        && validCertificateCore(request.resource.data)
+        && (validApprovedCreate(request.resource.data) || validPendingCreate(request.resource.data));
+
+      allow read: if authorized()
+        && (isAdmin() || resource.data.issuerEmail == userEmail());
+
+      allow update: if (isAdmin() && (
+          validApproval(certId) || validRejection(certId) || validReturnForCorrection()
+          || validBlackApprovedEdit(certId)
+        ))
+        || (authorized() && (
+          validNormalCertificateEdit(certId) || validReturnedCertificateEdit()
+        ));
+      allow delete: if isAdmin();
+    }
+
+    match /rejectedStudentLocks/{studentKey} {
+      allow get: if authorized();
+      allow list: if false;
+      allow create, update: if isAdmin() && validRejectedStudentLock(studentKey);
+      allow delete: if isAdmin();
+    }
+
+    match /publicCertificates/{authCode} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if authorized()
+        && (validPublicCreate(authCode, request.resource.data)
+          || validLegacyPublicCreate(authCode, request.resource.data));
+      allow update: if (isAdmin() && validRevocation())
+        || (authorized() && validPublicCorrectedUpdate(authCode));
+      allow delete: if isAdmin();
+    }
+
+    function validProfessorRequestCreate(data) {
+      return data.keys().hasAll([
+          'email', 'name', 'graduation', 'unit', 'status', 'requestedByEmail',
+          'requestedByName', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'email', 'name', 'graduation', 'unit', 'status', 'requestedByEmail',
+          'requestedByName', 'createdAt'
+        ])
+        && data.email is string
+        && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && data.email.size() <= 254
+        && data.name is string
+        && data.name.size() > 0
+        && data.name.size() <= 160
+        && data.graduation is string
+        && data.graduation.size() > 0
+        && data.graduation.size() <= 160
+        && data.unit is string
+        && data.unit.size() > 0
+        && data.unit.size() <= 160
+        && data.status == 'pending'
+        && data.requestedByEmail == userEmail()
+        && data.requestedByName == profile().name
+        && data.createdAt == request.time;
+    }
+
+    function validProfessorApproval() {
+      return resource.data.status == 'pending'
+        && request.resource.data.status == 'approved'
+        && validRole(request.resource.data.approvedRole)
+        && request.resource.data.reviewedAt == request.time
+        && request.resource.data.reviewedByEmail == userEmail()
+        && request.resource.data.reviewedByName == profile().name
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'approvedRole', 'reviewedAt', 'reviewedByEmail', 'reviewedByName'
+        ])
+        && existsAfter(/databases/$(database)/documents/usersByEmail/$(resource.data.email))
+        && getAfter(/databases/$(database)/documents/usersByEmail/$(resource.data.email)).data.email == resource.data.email
+        && getAfter(/databases/$(database)/documents/usersByEmail/$(resource.data.email)).data.name == resource.data.name
+        && getAfter(/databases/$(database)/documents/usersByEmail/$(resource.data.email)).data.graduation == resource.data.graduation
+        && getAfter(/databases/$(database)/documents/usersByEmail/$(resource.data.email)).data.unit == resource.data.unit
+        && getAfter(/databases/$(database)/documents/usersByEmail/$(resource.data.email)).data.role == request.resource.data.approvedRole;
+    }
+
+    function validProfessorRejection() {
+      return resource.data.status == 'pending'
+        && request.resource.data.status == 'rejected'
+        && request.resource.data.rejectedReason is string
+        && request.resource.data.rejectedReason.size() > 0
+        && request.resource.data.rejectedReason.size() <= 1000
+        && request.resource.data.reviewedAt == request.time
+        && request.resource.data.reviewedByEmail == userEmail()
+        && request.resource.data.reviewedByName == profile().name
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'rejectedReason', 'reviewedAt', 'reviewedByEmail', 'reviewedByName'
+        ]);
+    }
+
+    match /certificateCorrections/{certId} {
+      allow get, list: if authorized() && (isAdmin() || resource.data.issuerEmail == userEmail());
+      allow create: if authorized() && validCorrectionRequestCreate(certId);
+      allow update: if (authorized() && validCorrectionResubmit(certId))
+        || (isAdmin() && (
+          validCorrectionApprove(certId) || validCorrectionReturn() || validCorrectionReject(certId)
+        ));
+      allow delete: if isAdmin();
+    }
+
+    match /professorRequests/{requestId} {
+      allow create: if authorized() && validProfessorRequestCreate(request.resource.data);
+      allow read: if authorized()
+        && (isAdmin() || resource.data.requestedByEmail == userEmail());
+      allow update: if isAdmin()
+        && (validProfessorApproval() || validProfessorRejection());
+      allow delete: if isAdmin();
+    }
+  }
+}
+
+)
+        && data.professors is list && data.professors.size() > 0 && data.professors.size() <= 5
+        && data.snapshot is string && data.snapshot.size() <= 10000
+        && studentIsNotLocked(data);
+    }
+
+    function editableFieldsEqual(data, proposed) {
+      return data.student == proposed.student
+        && data.studentUpper == proposed.studentUpper
+        && data.studentLockKey == proposed.studentLockKey
+        && data.beltKey == proposed.beltKey
+        && data.beltLabel == proposed.beltLabel
+        && data.mainLogo == proposed.mainLogo
+        && data.date == proposed.date
+        && data.professors == proposed.professors
+        && data.snapshot == proposed.snapshot;
+    }
+
+    function validPublicCorrectionMirror(certId, data) {
+      return existsAfter(/databases/$(database)/documents/publicCertificates/$(data.authCode))
+        && getAfter(/databases/$(database)/documents/publicCertificates/$(data.authCode)).data.certificateId == certId
+        && getAfter(/databases/$(database)/documents/publicCertificates/$(data.authCode)).data.student == data.student
+        && getAfter(/databases/$(database)/documents/publicCertificates/$(data.authCode)).data.beltLabel == data.beltLabel
+        && getAfter(/databases/$(database)/documents/publicCertificates/$(data.authCode)).data.date == data.date
+        && getAfter(/databases/$(database)/documents/publicCertificates/$(data.authCode)).data.professors == data.professors
+        && getAfter(/databases/$(database)/documents/publicCertificates/$(data.authCode)).data.correctedAt == request.time;
+    }
+
+    function validNormalCertificateEdit(certId) {
+      return resource.data.status == 'approved' && resource.data.requiresApproval == false
+        && resource.data.issuerEmail == userEmail()
+        && request.resource.data.status == 'approved' && request.resource.data.requiresApproval == false
+        && !isBlackBelt(request.resource.data.beltKey)
+        && validEditedFields(request.resource.data)
+        && request.resource.data.correctedAt == request.time
+        && request.resource.data.correctedByEmail == userEmail()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'student', 'studentUpper', 'studentLockKey', 'beltKey', 'beltLabel',
+          'mainLogo', 'date', 'professors', 'snapshot', 'correctedAt', 'correctedByEmail'
+        ])
+        && validPublicCorrectionMirror(certId, request.resource.data);
+    }
+
+    function validReturnedCertificateEdit() {
+      return resource.data.status in ['pending', 'returned']
+        && resource.data.requiresApproval == true
+        && resource.data.issuerEmail == userEmail()
+        && request.resource.data.status == 'pending'
+        && request.resource.data.authCode == ''
+        && request.resource.data.requiresApproval == true
+        && isBlackBelt(request.resource.data.beltKey)
+        && validEditedFields(request.resource.data)
+        && request.resource.data.editedAt == request.time
+        && request.resource.data.editedByEmail == userEmail()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'student', 'studentUpper', 'studentLockKey', 'beltKey',
+          'beltLabel', 'mainLogo', 'date', 'professors', 'snapshot',
+          'editedAt', 'editedByEmail', 'returnReason'
+        ]);
+    }
+
+    function validReturnForCorrection() {
+      return resource.data.status == 'pending'
+        && resource.data.requiresApproval == true
+        && request.resource.data.status == 'returned'
+        && request.resource.data.returnReason is string
+        && request.resource.data.returnReason.size() > 0
+        && request.resource.data.returnReason.size() <= 1000
+        && request.resource.data.returnedAt == request.time
+        && request.resource.data.returnedByEmail == userEmail()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'returnReason', 'returnedAt', 'returnedByEmail'
+        ]);
+    }
+
+    function correctionPath(certId) {
+      return /databases/$(database)/documents/certificateCorrections/$(certId);
+    }
+
+    function validBlackApprovedEdit(certId) {
+      return resource.data.status == 'approved' && resource.data.requiresApproval == true
+        && request.resource.data.status == 'approved' && request.resource.data.requiresApproval == true
+        && isBlackBelt(request.resource.data.beltKey)
+        && validEditedFields(request.resource.data)
+        && request.resource.data.correctedAt == request.time
+        && request.resource.data.correctedByEmail == userEmail()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'student', 'studentUpper', 'studentLockKey', 'beltKey', 'beltLabel',
+          'mainLogo', 'date', 'professors', 'snapshot', 'correctedAt', 'correctedByEmail'
+        ])
+        && existsAfter(correctionPath(certId))
+        && getAfter(correctionPath(certId)).data.status == 'approved'
+        && get(correctionPath(certId)).data.status == 'pending'
+        && editableFieldsEqual(request.resource.data, getAfter(correctionPath(certId)).data.proposed)
+        && validPublicCorrectionMirror(certId, request.resource.data);
+    }
+
+    function validCorrectionProposed(data) {
+      return data.keys().hasAll([
+          'student', 'studentUpper', 'studentLockKey', 'beltKey', 'beltLabel',
+          'mainLogo', 'date', 'professors', 'snapshot'
+        ])
+        && data.keys().hasOnly([
+          'student', 'studentUpper', 'studentLockKey', 'beltKey', 'beltLabel',
+          'mainLogo', 'date', 'professors', 'snapshot'
+        ])
+        && isBlackBelt(data.beltKey)
+        && validEditedFields(data);
+    }
+
+    function canSubmitBlackCorrection(certId, data) {
+      return exists(/databases/$(database)/documents/certificates/$(certId))
+        && get(/databases/$(database)/documents/certificates/$(certId)).data.status == 'approved'
+        && get(/databases/$(database)/documents/certificates/$(certId)).data.requiresApproval == true
+        && get(/databases/$(database)/documents/certificates/$(certId)).data.issuerEmail == userEmail()
+        && validCorrectionProposed(data);
+    }
+
+    function validCorrectionRequestCreate(certId) {
+      return request.resource.data.keys().hasAll([
+          'issuerEmail', 'status', 'proposed', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'issuerEmail', 'status', 'proposed', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.issuerEmail == userEmail()
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && canSubmitBlackCorrection(certId, request.resource.data.proposed);
+    }
+
+    function validCorrectionResubmit(certId) {
+      return resource.data.issuerEmail == userEmail()
+        && resource.data.status in ['returned', 'rejected']
+        && request.resource.data.issuerEmail == userEmail()
+        && request.resource.data.status == 'pending'
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'proposed', 'updatedAt', 'returnReason'
+        ])
+        && canSubmitBlackCorrection(certId, request.resource.data.proposed);
+    }
+
+    function validCorrectionApprove(certId) {
+      let cert = getAfter(/databases/$(database)/documents/certificates/$(certId)).data;
+      return resource.data.status == 'pending'
+        && request.resource.data.status == 'approved'
+        && request.resource.data.reviewedAt == request.time
+        && request.resource.data.reviewedByEmail == userEmail()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'reviewedAt', 'reviewedByEmail'
+        ])
+        && cert.status == 'approved' && cert.correctedAt == request.time
+        && cert.correctedByEmail == userEmail()
+        && editableFieldsEqual(cert, resource.data.proposed);
+    }
+
+    function validCorrectionReturn() {
+      return resource.data.status == 'pending'
+        && request.resource.data.status == 'returned'
+        && request.resource.data.returnReason is string
+        && request.resource.data.returnReason.size() > 0
+        && request.resource.data.returnReason.size() <= 1000
+        && request.resource.data.reviewedAt == request.time
+        && request.resource.data.reviewedByEmail == userEmail()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'returnReason', 'reviewedAt', 'reviewedByEmail'
+        ]);
+    }
+
+    function validCorrectionReject(certId) {
+      let lock = /databases/$(database)/documents/rejectedStudentLocks/$(resource.data.proposed.studentLockKey);
+      return resource.data.status == 'pending'
+        && request.resource.data.status == 'rejected'
+        && request.resource.data.rejectionReason is string
+        && request.resource.data.rejectionReason.size() > 0
+        && request.resource.data.rejectionReason.size() <= 1000
+        && request.resource.data.reviewedAt == request.time
+        && request.resource.data.reviewedByEmail == userEmail()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'rejectionReason', 'reviewedAt', 'reviewedByEmail'
+        ])
+        && existsAfter(lock)
+        && getAfter(lock).data.certificateId == certId
+        && getAfter(lock).data.studentLockKey == resource.data.proposed.studentLockKey;
+    }
+
+    function validPublicCorrectedUpdate(authCode) {
+      let cert = getAfter(/databases/$(database)/documents/certificates/$(resource.data.certificateId)).data;
+      return resource.data.status == 'valid' && request.resource.data.status == 'valid'
+        && resource.data.authCode == authCode && cert.authCode == authCode
+        && cert.status == 'approved' && cert.correctedAt == request.time
+        && cert.correctedByEmail == userEmail()
+        && request.resource.data.correctedAt == request.time
+        && request.resource.data.correctedByEmail == userEmail()
+        && request.resource.data.student == cert.student
+        && request.resource.data.beltLabel == cert.beltLabel
+        && request.resource.data.date == cert.date
+        && request.resource.data.professors == cert.professors
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'student', 'beltLabel', 'date', 'professors', 'correctedAt', 'correctedByEmail'
+        ]);
     }
 
     function validRevocation() {
