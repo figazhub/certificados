@@ -239,8 +239,15 @@ service cloud.firestore {
             && getAfter(/databases/$(database)/documents/certificateCorrections/$(data.certificateId)).data.status == 'rejected'
             && getAfter(/databases/$(database)/documents/certificateCorrections/$(data.certificateId)).data.proposed.studentLockKey == studentKey))
         && data.studentLockKey == studentKey
-        && data.studentLockKey == certificate.studentLockKey
-        && data.studentUpper == certificate.studentUpper
+        && (
+          (certificate.status == 'rejected'
+            && data.studentLockKey == certificate.studentLockKey
+            && data.studentUpper == certificate.studentUpper)
+          || (certificate.status == 'approved'
+            && getAfter(/databases/$(database)/documents/certificateCorrections/$(data.certificateId)).data.status == 'rejected'
+            && data.studentLockKey == getAfter(/databases/$(database)/documents/certificateCorrections/$(data.certificateId)).data.proposed.studentLockKey
+            && data.studentUpper == getAfter(/databases/$(database)/documents/certificateCorrections/$(data.certificateId)).data.proposed.studentUpper)
+        )
         && data.rejectedAt == request.time
         && data.lockUntil > request.time + duration.value(47, 'h')
         && data.lockUntil < request.time + duration.value(49, 'h');
@@ -558,7 +565,8 @@ service cloud.firestore {
       allow create: if authorized()
         && (validPublicCreate(authCode, request.resource.data)
           || validLegacyPublicCreate(authCode, request.resource.data));
-      allow update: if isAdmin() && validRevocation();
+      allow update: if (isAdmin() && validRevocation())
+        || (authorized() && validPublicCorrectedUpdate(authCode));
       allow delete: if isAdmin();
     }
 
