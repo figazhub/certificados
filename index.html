@@ -4031,6 +4031,7 @@
       try {
         firebase.initializeApp(window.firebaseConfig);
         state.auth = firebase.auth();
+        state.auth.languageCode = "pt";
         state.db = firebase.firestore();
         state.functions = firebase.functions();
         state.firebaseReady = true;
@@ -4158,6 +4159,105 @@
       }
     }
 
+    function passwordErrorMessage(error) {
+      const code = String((error && error.code) || "");
+      if (["auth/wrong-password", "auth/invalid-credential", "auth/invalid-login-credentials"].includes(code)) {
+        return "A senha atual está incorreta. Confira e tente novamente.";
+      }
+      if (code === "auth/weak-password") return "Senha fraca. Escolha uma senha mais forte.";
+      if (code === "auth/requires-recent-login") return "Confirme sua senha atual para continuar ou faça login novamente.";
+      if (code === "auth/too-many-requests") return "Muitas tentativas. Tente novamente mais tarde.";
+      if (code === "auth/network-request-failed") return "Sem conexão com o Firebase. Confira sua internet.";
+      if (code === "auth/invalid-email") return "O endereço de e-mail informado é inválido.";
+      return "Não foi possível concluir. Verifique os dados e tente novamente.";
+    }
+
+    async function requestPasswordReset() {
+      const emailInput = $("#loginEmail");
+      const email = emailInput.value.trim().toLowerCase();
+      if (!email || !emailInput.checkValidity()) {
+        setAuthStatus("Informe um e-mail válido no campo acima para recuperar o acesso.");
+        emailInput.focus();
+        return;
+      }
+      if (!state.auth) {
+        setAuthStatus("Aguarde o carregamento do sistema e tente novamente.");
+        return;
+      }
+      const button = $("#forgotPasswordBtn");
+      button.disabled = true;
+      setAuthStatus("Solicitando e-mail de recuperação...");
+      try {
+        await state.auth.sendPasswordResetEmail(email);
+        setAuthStatus("Se o e-mail estiver cadastrado, você receberá um link para redefinir a senha. Confira também o spam.");
+      } catch (error) {
+        // Não revelar se um endereço está cadastrado ou não.
+        if (error && error.code === "auth/user-not-found") {
+          setAuthStatus("Se o e-mail estiver cadastrado, você receberá um link para redefinir a senha. Confira também o spam.");
+        } else {
+          setAuthStatus(passwordErrorMessage(error));
+        }
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    function openProfileDialog() {
+      if (!state.user || !state.auth) return;
+      const dialog = $("#profileDialog");
+      $("#profileDisplayName").textContent = (state.profile && state.profile.name) || state.user.displayName || "Professor";
+      $("#profileDisplayEmail").textContent = state.user.email || "";
+      $("#profileFeedback").textContent = "";
+      $("#profileFeedback").classList.remove("success");
+      if (!dialog.open) dialog.showModal();
+      $("#currentAccountPassword").focus();
+    }
+
+    async function changeOwnPassword(event) {
+      event.preventDefault();
+      const dialog = $("#profileDialog");
+      if (!dialog.open || !state.user || !state.auth || !state.user.email) return;
+      const current = $("#currentAccountPassword").value;
+      const next = $("#newAccountPassword").value;
+      const confirmNext = $("#confirmAccountPassword").value;
+      const feedback = $("#profileFeedback");
+      feedback.classList.remove("success");
+      if (!current) {
+        feedback.textContent = "Informe sua senha atual.";
+        return;
+      }
+      if (next.length < 8 || !/[A-Za-zÀ-ÿ]/.test(next) || !/[0-9]/.test(next)) {
+        feedback.textContent = "A nova senha deve ter ao menos 8 caracteres, incluindo letras e números.";
+        return;
+      }
+      if (next !== confirmNext) {
+        feedback.textContent = "A confirmação da nova senha não confere.";
+        return;
+      }
+      if (next === current) {
+        feedback.textContent = "A nova senha deve ser diferente da atual.";
+        return;
+      }
+      const button = $("#saveAccountPasswordBtn");
+      button.disabled = true;
+      feedback.textContent = "Validando sua senha atual...";
+      try {
+        const user = state.user;
+        const credential = firebase.auth.EmailAuthProvider.credential(user.email, current);
+        await user.reauthenticateWithCredential(credential);
+        await user.updatePassword(next);
+        $("#currentAccountPassword").value = "";
+        $("#newAccountPassword").value = "";
+        $("#confirmAccountPassword").value = "";
+        feedback.classList.add("success");
+        feedback.textContent = "Senha alterada com sucesso. Utilize a nova senha nos próximos acessos.";
+      } catch (error) {
+        feedback.textContent = passwordErrorMessage(error);
+      } finally {
+        button.disabled = false;
+      }
+    }
+
     function initAuthButtons() {
       const loginWithEmail = async () => {
         try {
@@ -4171,6 +4271,18 @@
       };
 
       $("#emailLoginBtn").addEventListener("click", loginWithEmail);
+      $("#forgotPasswordBtn").addEventListener("click", requestPasswordReset);
+      $("#openProfileBtn").addEventListener("click", openProfileDialog);
+      const profileDialog = $("#profileDialog");
+      const closeProfile = () => { if (profileDialog.open) profileDialog.close(); };
+      $("#closeProfileBtn").addEventListener("click", closeProfile);
+      $("#cancelProfileBtn").addEventListener("click", closeProfile);
+      $("#changePasswordForm").addEventListener("submit", changeOwnPassword);
+      profileDialog.addEventListener("close", () => {
+        $("#changePasswordForm").reset();
+        $("#profileFeedback").textContent = "";
+        $("#profileFeedback").classList.remove("success");
+      });
 
       const passwordToggle = $("#toggleLoginPassword");
       if (passwordToggle) {
@@ -4193,7 +4305,10 @@
       const createManagedBtn = $("#createManagedAccountBtn");
       if (createManagedBtn) createManagedBtn.addEventListener("click", createManagedAccount);
 
-      $("#logoutBtn").addEventListener("click", () => state.auth && state.auth.signOut());
+      $("#logoutBtn").addEventListener("click", () => {
+        closeProfile();
+        if (state.auth) state.auth.signOut();
+      });
       $("#submitProfessorRequestBtn").addEventListener("click", submitProfessorRequest);
       $("#requestProfessorName").addEventListener("input", event => {
         $("#requestProfessorEmail").value = institutionalEmail(event.target.value);
