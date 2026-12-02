@@ -63,11 +63,11 @@ assert.match(html,/\$\$\('\[data-page-target\]'\)\.forEach/,'All navigation butt
 assert.doesNotMatch(html,/(?<!\$)\$\('\[data-page-target\]'\)\.forEach/,'Single-element selector must not be treated as a collection');
 const {state,renderHistory}=w.__certificateTestHooks;
 Object.assign(state, {
-  user = {email: 'gestor@teste.local'};
+  user: {email: 'gestor@teste.local'},
   profile: {email: 'gestor@teste.local', role: 'admin', unit: 'Extremo Norte', name: 'Professor Admin'},
   historyProfileLookup: {
     'tacio.marcos@yahoo.com.br': {name: 'Tácio Marcos', unit: 'Polo Liberdade'}
-  };
+  },
   historyCache: [
     {id:'historic-1', student:'ATLETA EXEMPLO', issuerEmail:'tacio.marcos@yahoo.com.br',
       issuerName:'Professor Antigo', unit:'Extremo Norte', date:'2026-01-15', beltLabel:'FAIXA AZUL',
@@ -75,7 +75,7 @@ Object.assign(state, {
     {id:'historic-2', student:'ATLETA ANTIGO', issuerEmail:'tacio.marcos@yahoo.com.br',
       issuerName:'Professor Antigo', unit:'Polo Original', date:'2026-01-10', beltLabel:'FAIXA ROXA',
       status:'approved', authCode:'EXT-2026-HIST12346', requiresApproval:false}
-  ];
+  ],
   correctionsCache: {}
 });
 renderHistory();
