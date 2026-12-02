@@ -3491,9 +3491,13 @@
     function historyIssuer(cert) {
       const email = String(cert.issuerEmail || "").trim().toLowerCase();
       const profile = state.historyProfileLookup[email];
+      const recordedUnit = String(cert.unit || "").trim();
       return {
         name: (profile && profile.name) || cert.issuerName || cert.issuerEmail || "-",
-        unit: (profile && profile.unit) || cert.unit || "-"
+        // Conservar o polo gravado na emissão; complementar apenas registros antigos sem polo específico.
+        unit: recordedUnit && recordedUnit !== "Extremo Norte"
+          ? recordedUnit
+          : ((profile && profile.unit) || recordedUnit || "-")
       };
     }
 
