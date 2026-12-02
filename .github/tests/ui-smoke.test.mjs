@@ -26,7 +26,7 @@ w.scrollTo=()=>{};
 w.HTMLElement.prototype.scrollIntoView=function(){};
 w.HTMLCanvasElement.prototype.getContext=function(){return {clearRect:()=>{},fillRect:()=>{},drawImage:()=>{},measureText:s=>({width:(s||'').length*8})}};
 w.document.fonts={ready:Promise.resolve()};
-w.eval(js);
+w.eval(js + '\nwindow.__certificateTestHooks = { state, renderHistory };');
 d.dispatchEvent(new w.Event('DOMContentLoaded',{bubbles:true}));
 await new Promise(resolve=>setTimeout(resolve,50));
 const $=x=>d.querySelector(x);
@@ -61,13 +61,14 @@ assert.ok(qrCode,'QR-only preview element exists');
 assert.equal(qrCode.style.display,'none','Text below QR is hidden');
 assert.match(html,/\$\$\('\[data-page-target\]'\)\.forEach/,'All navigation buttons must be bound');
 assert.doesNotMatch(html,/(?<!\$)\$\('\[data-page-target\]'\)\.forEach/,'Single-element selector must not be treated as a collection');
-w.eval(`
-  state.user = {email: 'gestor@teste.local'};
-  state.profile = {email: 'gestor@teste.local', role: 'admin', unit: 'Extremo Norte', name: 'Professor Admin'};
-  state.historyProfileLookup = {
+const {state,renderHistory}=w.__certificateTestHooks;
+Object.assign(state, {
+  user = {email: 'gestor@teste.local'};
+  profile: {email: 'gestor@teste.local', role: 'admin', unit: 'Extremo Norte', name: 'Professor Admin'},
+  historyProfileLookup: {
     'tacio.marcos@yahoo.com.br': {name: 'Tácio Marcos', unit: 'Polo Liberdade'}
   };
-  state.historyCache = [
+  historyCache: [
     {id:'historic-1', student:'ATLETA EXEMPLO', issuerEmail:'tacio.marcos@yahoo.com.br',
       issuerName:'Professor Antigo', unit:'Extremo Norte', date:'2026-01-15', beltLabel:'FAIXA AZUL',
       status:'approved', authCode:'EXT-2026-HIST12345', requiresApproval:false},
@@ -75,9 +76,9 @@ w.eval(`
       issuerName:'Professor Antigo', unit:'Polo Original', date:'2026-01-10', beltLabel:'FAIXA ROXA',
       status:'approved', authCode:'EXT-2026-HIST12346', requiresApproval:false}
   ];
-  state.correctionsCache = {};
-  renderHistory();
-`);
+  correctionsCache: {}
+});
+renderHistory();
 const rows=$('#historyList').querySelectorAll('tbody tr');
 assert.equal(rows.length,2);
 assert.match(rows[0].textContent,/Tácio Marcos/,'Admin history resolves display name by issuer email');
