@@ -2398,7 +2398,8 @@
       editingOriginalStatus: null,
       historyCache: [],
       correctionsCache: {},
-      correctionOriginals: {}
+      correctionOriginals: {},
+      historyProfileLookup: {}
     };
 
     const logoMap = {
@@ -3487,13 +3488,22 @@
       return $("#historySort") ? $("#historySort").value : "date";
     }
 
+    function historyIssuer(cert) {
+      const email = String(cert.issuerEmail || "").trim().toLowerCase();
+      const profile = state.historyProfileLookup[email];
+      return {
+        name: (profile && profile.name) || cert.issuerName || cert.issuerEmail || "-",
+        unit: (profile && profile.unit) || cert.unit || "-"
+      };
+    }
+
     function renderHistory() {
       const list = $("#historyList");
       if (!list) return;
       let docs = (state.historyCache || []).slice();
       const sort = historySortOption();
       docs.sort((a, b) => {
-        if (sort === "professor") return String(a.issuerName || a.issuerEmail || "").localeCompare(String(b.issuerName || b.issuerEmail || ""), "pt-BR")
+        if (sort === "professor") return historyIssuer(a).name.localeCompare(historyIssuer(b).name, "pt-BR")
           || String(b.date || "").localeCompare(String(a.date || ""));
         if (sort === "belt") return String(a.beltLabel || "").localeCompare(String(b.beltLabel || ""), "pt-BR")
           || String(b.date || "").localeCompare(String(a.date || ""));
@@ -3507,7 +3517,7 @@
       const labels = { approved: "Aprovado", pending: "Pendente", returned: "Devolvido para correção", rejected: "Recusado" };
       list.innerHTML = `<div class="history-table-wrap">
         <table class="history-table">
-          <thead><tr>${isAdmin() ? "<th>Professor</th>" : ""}<th>Nome do aluno</th><th>Data da graduação</th><th>Faixa</th><th>Status</th><th>Ações</th></tr></thead>
+          <thead><tr>${isAdmin() ? "<th>Professor</th>" : ""}<th>Polo</th><th>Nome do aluno</th><th>Data da graduação</th><th>Faixa</th><th>Status</th><th>Ações</th></tr></thead>
           <tbody>${docs.map(doc => {
             const correction = state.correctionsCache[doc.id];
             const correctionLabel = correction && correction.status === "pending" ? "<small>Correção aguardando aprovação</small>"
@@ -3516,7 +3526,8 @@
             const canEdit = editAllowed(doc) && doc.status !== "rejected"
               && !(correction && correction.status === "pending");
             return `<tr>
-              ${isAdmin() ? `<td>${escapeHtml(doc.issuerName || doc.issuerEmail || "-")}</td>` : ""}
+              ${isAdmin() ? `<td>${escapeHtml(historyIssuer(doc).name)}</td>` : ""}
+              <td>${escapeHtml(historyIssuer(doc).unit)}</td>
               <td>${escapeHtml(doc.student || "Atleta sem nome")}</td>
               <td>${escapeHtml(formatShortDate(doc.date))}</td>
               <td>${escapeHtml(doc.beltLabel || "-")}</td>
@@ -3548,6 +3559,20 @@
         if (!isAdmin()) query = query.where("issuerEmail", "==", state.user.email);
         const snap = await query.limit(200).get();
         state.historyCache = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        state.historyProfileLookup = {};
+        if (isAdmin()) {
+          try {
+            const profiles = await state.db.collection("usersByEmail").get();
+            profiles.docs.forEach(doc => {
+              const data = doc.data();
+              state.historyProfileLookup[String(doc.id).trim().toLowerCase()] = data;
+            });
+          } catch (error) {
+            console.warn("Perfis indisponíveis no histórico; serão usados os dados registrados na emissão.", error);
+          }
+        } else if (state.profile) {
+          state.historyProfileLookup[String(state.user.email || "").trim().toLowerCase()] = state.profile;
+        }
         state.correctionsCache = {};
         await Promise.all(state.historyCache.filter(d => d.requiresApproval && d.status === "approved").map(async d => {
           try {
