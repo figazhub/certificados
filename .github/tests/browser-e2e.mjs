@@ -177,8 +177,50 @@ try{
   await adminPage.waitForFunction(()=>document.querySelector('#status')?.textContent?.includes('Certificado aprovado'),{timeout:20000});
   console.log('PASS: Professor Admin approves black belt from a second browser session');
   await adminPage.close();
+
+  // Self-service password change: current password reauthentication is required.
+  await page.locator('#openProfileBtn').click();
+  await page.locator('#profileDialog[open]').waitFor({timeout:10000});
+  assert.match(await page.locator('#profileDisplayEmail').innerText(), /professor-browser@teste.local/);
+  await page.locator('#currentAccountPassword').fill('senha-errada');
+  await page.locator('#newAccountPassword').fill('NovaSenha2026@');
+  await page.locator('#confirmAccountPassword').fill('NovaSenha2026@');
+  await page.locator('#saveAccountPasswordBtn').click();
+  await page.locator('#profileFeedback').getByText(/senha atual está incorreta/i).waitFor({timeout:15000});
+  console.log('PASS: Incorrect current password is rejected');
+
+  await page.locator('#currentAccountPassword').fill(password);
+  await page.locator('#saveAccountPasswordBtn').click();
+  await page.locator('#profileFeedback').getByText(/senha alterada com sucesso/i).waitFor({timeout:15000});
+  console.log('PASS: Professor reauthenticated and changed own password without Functions');
+
+  await page.locator('#closeProfileBtn').click();
+  await page.locator('#logoutBtn').click();
+  await page.locator('#authScreen:not(.hidden)').waitFor({timeout:10000});
+  await page.locator('#loginEmail').fill(profEmail);
+  await page.locator('#loginPassword').fill(password);
+  await page.locator('#emailLoginBtn').click();
+  await page.locator('#authStatus').getByText(/Falha no login/i).waitFor({timeout:12000});
+  await page.locator('#loginPassword').fill('NovaSenha2026@');
+  await page.locator('#emailLoginBtn').click();
+  await page.locator('#appRoot:not(.hidden)').waitFor({timeout:15000});
+  console.log('PASS: Previous password rejected and new password accepted in a new login');
+
+  await page.locator('#logoutBtn').click();
+  await page.locator('#authScreen:not(.hidden)').waitFor({timeout:10000});
+  await page.locator('#loginEmail').fill(profEmail);
+  await page.locator('#forgotPasswordBtn').click();
+  await page.locator('#authStatus').getByText(/receberá um link/i).waitFor({timeout:15000});
+  const resetResponse = await fetch('http://127.0.0.1:9099/emulator/v1/projects/'+project+'/oobCodes');
+  assert.ok(resetResponse.ok, 'Auth emulator must expose password recovery codes');
+  const recoveryCodes = await resetResponse.json();
+  const resetCodes = recoveryCodes.oobCodes || [];
+  assert.ok(resetCodes.some(item=>item.email===profEmail && item.requestType==='PASSWORD_RESET'),
+    'Firebase Auth emulator must have emitted a password reset email');
+  console.log('PASS: Forgot password triggers Firebase Auth reset email without Functions');
+
   assert.equal(pageErrors.length,0,'Browser page JS errors: '+pageErrors.join('; '));
-  console.log('RESULT: Browser end-to-end login, PDF, QR, history, edit, multi-user approval succeeded');
+  console.log('RESULT: Browser login, PDF, QR, history, edit, approval, password change and reset passed');
 } finally {
   await browser.close();
   await env.cleanup();
