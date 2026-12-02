@@ -61,6 +61,29 @@ assert.ok(qrCode,'QR-only preview element exists');
 assert.equal(qrCode.style.display,'none','Text below QR is hidden');
 assert.match(html,/\$\$\('\[data-page-target\]'\)\.forEach/,'All navigation buttons must be bound');
 assert.doesNotMatch(html,/(?<!\$)\$\('\[data-page-target\]'\)\.forEach/,'Single-element selector must not be treated as a collection');
+w.eval(`
+  state.user = {email: 'gestor@teste.local'};
+  state.profile = {email: 'gestor@teste.local', role: 'admin', unit: 'Extremo Norte', name: 'Professor Admin'};
+  state.historyProfileLookup = {
+    'tacio.marcos@yahoo.com.br': {name: 'Tácio Marcos', unit: 'Polo Liberdade'}
+  };
+  state.historyCache = [
+    {id:'historic-1', student:'ATLETA EXEMPLO', issuerEmail:'tacio.marcos@yahoo.com.br',
+      issuerName:'Professor Antigo', unit:'Extremo Norte', date:'2026-01-15', beltLabel:'FAIXA AZUL',
+      status:'approved', authCode:'EXT-2026-HIST12345', requiresApproval:false},
+    {id:'historic-2', student:'ATLETA ANTIGO', issuerEmail:'tacio.marcos@yahoo.com.br',
+      issuerName:'Professor Antigo', unit:'Polo Original', date:'2026-01-10', beltLabel:'FAIXA ROXA',
+      status:'approved', authCode:'EXT-2026-HIST12346', requiresApproval:false}
+  ];
+  state.correctionsCache = {};
+  renderHistory();
+`);
+const rows=$('#historyList').querySelectorAll('tbody tr');
+assert.equal(rows.length,2);
+assert.match(rows[0].textContent,/Tácio Marcos/,'Admin history resolves display name by issuer email');
+assert.match(rows[0].textContent,/Polo Liberdade/,'Legacy record uses professor profile polo');
+assert.match(rows[1].textContent,/Polo Original/,'Explicit historical polo remains unchanged');
+console.log('PASS: History resolves professor names/polos without modifying historical issuer');
 console.log('PASS: DOM app initializes and no startup errors');
 console.log('PASS: history and approvals navigation clicks');
 console.log('PASS: toggle password, add/remove signatory, live student preview');
