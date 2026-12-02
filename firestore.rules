@@ -14,8 +14,9 @@ service cloud.firestore {
     }
 
     function accountReady() {
-      return (!('status' in get(userDoc()).data) || get(userDoc()).data.status != 'disabled')
-        && (!('mustChangePassword' in get(userDoc()).data) || get(userDoc()).data.mustChangePassword != true);
+      // A opção antiga mustChangePassword não restringe mais o acesso.
+      // Apenas contas explicitamente bloqueadas ficam sem permissão.
+      return !('status' in get(userDoc()).data) || get(userDoc()).data.status != 'disabled';
     }
 
     function authorized() {
