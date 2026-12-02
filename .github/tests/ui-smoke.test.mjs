@@ -66,13 +66,13 @@ Object.assign(state, {
   user: {email: 'gestor@teste.local'},
   profile: {email: 'gestor@teste.local', role: 'admin', unit: 'Extremo Norte', name: 'Professor Admin'},
   historyProfileLookup: {
-    'tacio.marcos@yahoo.com.br': {name: 'Tácio Marcos', unit: 'Polo Liberdade'}
+    'professor-historico@teste.local': {name: 'Professor Histórico', unit: 'Polo de Teste'}
   },
   historyCache: [
-    {id:'historic-1', student:'ATLETA EXEMPLO', issuerEmail:'tacio.marcos@yahoo.com.br',
+    {id:'historic-1', student:'ATLETA EXEMPLO', issuerEmail:'professor-historico@teste.local',
       issuerName:'Professor Antigo', unit:'Extremo Norte', date:'2026-01-15', beltLabel:'FAIXA AZUL',
       status:'approved', authCode:'EXT-2026-HIST12345', requiresApproval:false},
-    {id:'historic-2', student:'ATLETA ANTIGO', issuerEmail:'tacio.marcos@yahoo.com.br',
+    {id:'historic-2', student:'ATLETA ANTIGO', issuerEmail:'professor-historico@teste.local',
       issuerName:'Professor Antigo', unit:'Polo Original', date:'2026-01-10', beltLabel:'FAIXA ROXA',
       status:'approved', authCode:'EXT-2026-HIST12346', requiresApproval:false}
   ],
@@ -81,8 +81,8 @@ Object.assign(state, {
 renderHistory();
 const rows=$('#historyList').querySelectorAll('tbody tr');
 assert.equal(rows.length,2);
-assert.match(rows[0].textContent,/Tácio Marcos/,'Admin history resolves display name by issuer email');
-assert.match(rows[0].textContent,/Polo Liberdade/,'Legacy record uses professor profile polo');
+assert.match(rows[0].textContent,/Professor Histórico/,'Admin history resolves display name by issuer email');
+assert.match(rows[0].textContent,/Polo de Teste/,'Legacy record uses professor profile polo');
 assert.match(rows[1].textContent,/Polo Original/,'Explicit historical polo remains unchanged');
 console.log('PASS: History resolves professor names/polos without modifying historical issuer');
 console.log('PASS: DOM app initializes and no startup errors');
