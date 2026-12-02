@@ -32,6 +32,10 @@ await new Promise(resolve=>setTimeout(resolve,50));
 const $=x=>d.querySelector(x);
 assert.equal(errors.length,0,'App initialization should not log errors: '+errors.join('; '));
 assert.equal($('#authStatus')?.textContent||'', '', 'UI initialized without generic error');
+assert.equal($('#firstAccessScreen'),null,'Legacy first-login screen was removed');
+assert.doesNotMatch(html,/mustChangePassword|completeFirstAccess|firstAccessScreen/,'Legacy mandatory password flow must not be referenced');
+assert.ok($('#openProfileBtn') && $('#forgotPasswordBtn') && $('#profileDialog'),
+  'New self-service password management is still present');
 const history=d.querySelector('[data-page-target="historyPage"]');
 assert.ok(history,'History navigation control exists');
 history.click();
