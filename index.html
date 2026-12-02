@@ -1330,8 +1330,7 @@
       50% { opacity:.9; transform: scale(1.08); }
     }
 
-    #authScreen,
-    #firstAccessScreen {
+    #authScreen {
       min-height: 100vh;
       padding: clamp(16px, 3vw, 34px);
       overflow: hidden;
@@ -1343,8 +1342,7 @@
         linear-gradient(145deg, #05070a 0%, #0b0f14 45%, #06080b 100%);
     }
 
-    #authScreen::before,
-    #firstAccessScreen::before {
+    #authScreen::before {
       content:"";
       position:absolute;
       inset:-70px;
@@ -1359,8 +1357,7 @@
       mask-image:radial-gradient(circle at 50% 45%, #000 0 38%, transparent 78%);
     }
 
-    #authScreen::after,
-    #firstAccessScreen::after {
+    #authScreen::after {
       content:"";
       position:absolute;
       left:-12vw;
@@ -1685,8 +1682,7 @@
 
     .login-submit svg { width:21px; height:21px; }
 
-    #authScreen .auth-status,
-    #firstAccessScreen .auth-status {
+    #authScreen .auth-status {
       min-height:20px;
       margin-top:2px;
       color:#ffb47f;
@@ -1719,8 +1715,7 @@
     }
 
     @media (max-width: 560px) {
-      #authScreen,
-      #firstAccessScreen { padding:10px; }
+      #authScreen { padding:10px; }
       .login-shell { border-radius:24px; }
       .login-brand-panel {
         min-height:245px;
@@ -1743,8 +1738,6 @@
     @media (prefers-reduced-motion: reduce) {
       #authScreen::before,
       #authScreen::after,
-      #firstAccessScreen::before,
-      #firstAccessScreen::after,
       .login-brand-flow {
         animation:none !important;
       }
@@ -2128,55 +2121,6 @@
               <button type="button" class="password-reset-link" id="forgotPasswordBtn">Esqueci minha senha</button>
             </div>
             <div class="auth-status" id="authStatus" role="status" aria-live="polite"></div>
-          </div>
-        </div>
-      </section>
-    </div>
-  </section>
-
-  <section class="auth-screen hidden" id="firstAccessScreen">
-    <div class="login-shell">
-      <section class="login-brand-panel" aria-label="Extremo Brazilian Jiu-Jítsu">
-        <div class="login-brand-noise"></div>
-        <div class="login-brand-flow flow-one"></div>
-        <div class="login-brand-flow flow-two"></div>
-        <div class="login-brand-content">
-          <div class="login-kicker"><span>EXTREMO</span> · PRIMEIRO ACESSO</div>
-          <img class="login-main-logo" src="./assets/logos/extremo-brazilian-jiu-jitsu.png" alt="Extremo Brazilian Jiu-Jítsu" />
-          <h1>SUA CONTA.<br>SUA SENHA.<br>SEU ACESSO.</h1>
-          <div class="login-accent-line"></div>
-          <p>Defina uma senha pessoal para concluir seu primeiro acesso ao sistema.</p>
-        </div>
-      </section>
-
-      <section class="login-form-panel">
-        <div class="login-form-card">
-          <div class="login-icon-mark" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
-          </div>
-          <h2>Defina sua<br>nova senha</h2>
-          <div class="login-title-line"></div>
-
-          <div class="auth-grid login-fields">
-            <div>
-              <label for="newPassword">Nova senha</label>
-              <div class="login-input-wrap">
-                <input id="newPassword" type="password" autocomplete="new-password" placeholder="Mínimo de 8 caracteres" />
-              </div>
-            </div>
-            <div>
-              <label for="confirmNewPassword">Confirmar nova senha</label>
-              <div class="login-input-wrap">
-                <input id="confirmNewPassword" type="password" autocomplete="new-password" placeholder="Repita a nova senha" />
-              </div>
-            </div>
-            <div class="auth-buttons login-button-row">
-              <button class="btn btn-orange login-submit" type="button" id="completeFirstAccessBtn">
-                <span>Salvar nova senha</span>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
-              </button>
-            </div>
-            <div class="auth-status" id="firstAccessStatus" role="status"></div>
           </div>
         </div>
       </section>
@@ -3865,38 +3809,10 @@
       return state.functions.httpsCallable(name);
     }
 
-    async function completeFirstAccess() {
-      const status = $("#firstAccessStatus");
-      const password = $("#newPassword").value;
-      const confirmPassword = $("#confirmNewPassword").value;
-      if (password !== confirmPassword) {
-        status.textContent = "As senhas não conferem.";
-        return;
-      }
-      if (password.length < 8 || !/[A-Za-zÀ-ÿ]/.test(password) || !/[0-9]/.test(password)) {
-        status.textContent = "Use pelo menos 8 caracteres, incluindo uma letra e um número.";
-        return;
-      }
-      status.textContent = "Salvando nova senha...";
-      try {
-        await callable("completeFirstAccess")({ newPassword: password });
-        $("#newPassword").value = "";
-        $("#confirmNewPassword").value = "";
-        await state.auth.signOut();
-        $("#firstAccessScreen").classList.add("hidden");
-        $("#authScreen").classList.remove("hidden");
-        setAuthStatus("Senha definida com sucesso. Entre novamente.");
-      } catch (error) {
-        console.error(error);
-        status.textContent = (error && error.message) || "Não foi possível concluir o primeiro acesso.";
-      }
-    }
-
     function managedAccountCard(profile) {
       const email = String(profile.email || "").toLowerCase();
       const disabled = profile.status === "disabled";
-      const pendingPassword = profile.mustChangePassword === true;
-      const statusLabel = disabled ? "Bloqueado" : pendingPassword ? "Troca de senha obrigatória" : "Ativo";
+      const statusLabel = disabled ? "Bloqueado" : "Ativo";
       return `
         <div class="workflow-item">
           <strong>${escapeHtml(profile.name || email)}</strong>
@@ -4054,7 +3970,6 @@
         if (!user) {
           state.profile = null;
           $("#appRoot").classList.add("hidden");
-          $("#firstAccessScreen").classList.add("hidden");
           $("#authScreen").classList.remove("hidden");
           const message = state.authNotice || "";
           state.authNotice = "";
@@ -4081,22 +3996,12 @@
         if (state.profile.status === "disabled") {
           state.profile = null;
           $("#appRoot").classList.add("hidden");
-          $("#firstAccessScreen").classList.add("hidden");
           $("#authScreen").classList.remove("hidden");
           state.authNotice = "Esta conta está bloqueada. Procure o administrador.";
           await state.auth.signOut();
           return;
         }
 
-        if (state.profile.mustChangePassword === true) {
-          $("#authScreen").classList.add("hidden");
-          $("#appRoot").classList.add("hidden");
-          $("#firstAccessScreen").classList.remove("hidden");
-          $("#firstAccessStatus").textContent = "Defina uma nova senha para concluir o primeiro acesso.";
-          return;
-        }
-
-        $("#firstAccessScreen").classList.add("hidden");
         if (!["professor", "admin"].includes(state.profile.role)) {
           state.profile = null;
           $("#appRoot").classList.add("hidden");
@@ -4299,9 +4204,6 @@
           loginWithEmail();
         });
       });
-      const firstAccessBtn = $("#completeFirstAccessBtn");
-      if (firstAccessBtn) firstAccessBtn.addEventListener("click", completeFirstAccess);
-
       const createManagedBtn = $("#createManagedAccountBtn");
       if (createManagedBtn) createManagedBtn.addEventListener("click", createManagedAccount);
 
