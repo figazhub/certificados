@@ -84,7 +84,7 @@ await env.withSecurityRulesDisabled(async ctx=>{
   [adminEmail,uidAdmin,'Professor Admin Navegador','admin']
  ]) await setDoc(doc(db,'usersByEmail',email),{
   uid,email,name,role,graduation:'Faixa Preta',unit:'Extremo Norte',
-  status:'active',mustChangePassword:false,updatedAt:Timestamp.now()
+  status:'active',mustChangePassword:role==='professor',updatedAt:Timestamp.now()
  });
 });
 const chrome=process.env.CHROME_BIN||'/usr/bin/google-chrome';
@@ -103,7 +103,9 @@ try{
   await page.locator('#appRoot:not(.hidden)').waitFor({timeout:20000});
   const role=await page.locator('#userRoleLabel').textContent();
   assert.equal(role,'Professor');
-  console.log('PASS: Real Chromium login as Professor via Firebase Auth emulator');
+  assert.equal(await page.locator('#firstAccessScreen').count(),0,
+    'Old mandatory password screen must not exist');
+  console.log('PASS: Professor with legacy mustChangePassword=true signs in without forced flow');
 
   await page.locator('#student').fill('ALUNO TESTE NAVEGADOR');
   await page.locator('#belt').selectOption('azul');
