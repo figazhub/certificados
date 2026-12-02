@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
     paths:
+      - "index.html"
+      - "firestore.rules"
       - ".github/tests/browser-e2e.mjs"
       - ".github/workflows/browser-e2e.yml"
   workflow_dispatch:
