@@ -2014,6 +2014,56 @@
       box-shadow:0 0 0 1000px #171b20 inset !important;
     }
 
+    /* Gerenciamento de senha sem Cloud Functions */
+    .password-reset-area { text-align: right; margin-top: -6px; }
+    .password-reset-link {
+      appearance: none; background: none; border: 0; padding: 5px 0;
+      color: #ffae70; font: 600 13px "Segoe UI", Arial, sans-serif;
+      text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
+    }
+    .password-reset-link:hover { color: #ffd1aa; }
+    .password-reset-link:disabled { opacity: .6; cursor: wait; }
+    .profile-access-btn {
+      color: #ffd0ad; border: 1px solid rgba(255, 155, 74, .5);
+      background: rgba(255,106,0,.12); border-radius: 9px;
+      padding: 8px 10px; cursor: pointer; font: 700 12px "Segoe UI", Arial, sans-serif;
+      white-space: nowrap;
+    }
+    .profile-access-btn:hover { background: rgba(255,106,0,.24); }
+    .profile-dialog {
+      width: min(455px, calc(100vw - 30px)); max-height: min(90vh, 790px);
+      padding: 0; border: 1px solid #3a414b; border-radius: 20px;
+      background: #181c22; color: #f7f7f8;
+      box-shadow: 0 30px 85px rgba(0,0,0,.6);
+    }
+    .profile-dialog::backdrop { background: rgba(0,0,0,.78); }
+    .profile-form { padding: clamp(20px, 4vw, 30px); display: grid; gap: 11px; }
+    .profile-header { display: flex; justify-content: space-between; align-items: flex-start; }
+    .profile-kicker { margin: 0 0 4px; color: #ff963f; font-size: 10px; font-weight: 800; letter-spacing: .15em; }
+    .profile-header h2 { margin: 0; font-size: 26px; }
+    .profile-close { background: transparent; color: #e8ebef; border: 0; font-size: 27px; cursor: pointer; padding: 0 4px; }
+    .profile-identity { display: grid; gap: 2px; padding: 12px 13px; border: 1px solid #343b45; border-radius: 11px; background: #222831; }
+    .profile-identity strong { font-size: 14px; }
+    .profile-identity span { font-size: 12px; color: #b3beca; overflow-wrap: anywhere; }
+    .profile-form h3 { font-size: 17px; margin: 10px 0 1px; }
+    .profile-form label { font-size: 13px; font-weight: 700; color: #e7ebf1; }
+    .profile-form input {
+      background: #10151c; border: 1px solid #4d5765; color: #fff; width: 100%;
+      border-radius: 10px; padding: 12px 13px; min-height: 45px; font: inherit;
+    }
+    .profile-form input:focus-visible { outline: 2px solid #ff8b3f; outline-offset: 1px; }
+    .profile-hint { margin: 0; font-size: 12px; line-height: 1.45; color: #bcc5d1; }
+    .profile-feedback { min-height: 19px; margin: 0; font-size: 13px; line-height: 1.35; color: #ffbb9e; }
+    .profile-feedback.success { color: #8fddaa; }
+    .profile-buttons { display: flex; gap: 10px; justify-content: flex-end; margin-top: 4px; flex-wrap: wrap; }
+    .profile-buttons button { min-height: 43px; padding: 9px 15px; border-radius: 10px; font-weight: 800; cursor: pointer; }
+    .profile-cancel { color: #eee; background: #333b46; border: 1px solid #586170; }
+    .profile-save { color: #fff; background: #f66a0a; border: 1px solid #ff9049; }
+    .profile-save:disabled { opacity: .55; cursor: wait; }
+    @media(max-width: 660px) {
+      .user-box { gap: 6px; }
+      .profile-access-btn { padding: 7px 6px; font-size: 11px; }
+    }
   </style>
 </head>
 
@@ -2074,7 +2124,10 @@
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
               </button>
             </div>
-            <div class="auth-status" id="authStatus" role="status"></div>
+            <div class="password-reset-area">
+              <button type="button" class="password-reset-link" id="forgotPasswordBtn">Esqueci minha senha</button>
+            </div>
+            <div class="auth-status" id="authStatus" role="status" aria-live="polite"></div>
           </div>
         </div>
       </section>
@@ -2172,6 +2225,7 @@
           <small id="userRoleLabel">Usuário</small>
           <strong id="userNameLabel">---</strong>
         </div>
+        <button class="profile-access-btn" type="button" id="openProfileBtn" aria-haspopup="dialog">Meu perfil</button>
         <button class="logout-btn" type="button" id="logoutBtn">Sair</button>
       </div>
     </header>
@@ -2374,6 +2428,36 @@
     <button class="btn btn-light" type="button" data-last-pdf>Visualizar PDF</button>
     <button class="btn btn-orange" type="button" data-pdf>Gerar PDF</button>
   </div>
+
+  <dialog id="profileDialog" class="profile-dialog" aria-labelledby="profileDialogTitle">
+    <form id="changePasswordForm" class="profile-form" novalidate>
+      <div class="profile-header">
+        <div>
+          <p class="profile-kicker">MINHA CONTA</p>
+          <h2 id="profileDialogTitle">Meu perfil</h2>
+        </div>
+        <button type="button" id="closeProfileBtn" class="profile-close" aria-label="Fechar">×</button>
+      </div>
+      <div class="profile-identity">
+        <strong id="profileDisplayName"></strong>
+        <span id="profileDisplayEmail"></span>
+      </div>
+      <h3>Alterar minha senha</h3>
+      <p class="profile-hint">Informe sua senha atual para proteger o acesso à sua conta.</p>
+      <label for="currentAccountPassword">Senha atual</label>
+      <input id="currentAccountPassword" type="password" autocomplete="current-password" required />
+      <label for="newAccountPassword">Nova senha</label>
+      <input id="newAccountPassword" type="password" autocomplete="new-password" minlength="8" required />
+      <label for="confirmAccountPassword">Confirmar nova senha</label>
+      <input id="confirmAccountPassword" type="password" autocomplete="new-password" minlength="8" required />
+      <p class="profile-hint">Use ao menos 8 caracteres, incluindo letras e números.</p>
+      <p class="profile-feedback" id="profileFeedback" role="status" aria-live="polite"></p>
+      <div class="profile-buttons">
+        <button class="profile-cancel" type="button" id="cancelProfileBtn">Cancelar</button>
+        <button class="profile-save" type="submit" id="saveAccountPasswordBtn">Salvar nova senha</button>
+      </div>
+    </form>
+  </dialog>
 
   <script>
     const $ = (selector, root = document) => root.querySelector(selector);
